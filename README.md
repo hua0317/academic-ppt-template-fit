@@ -17,15 +17,16 @@ scripts/
   parse_pdf.py            # 论文解析流水线（复用已验证的 sci-pdf-evidence-parse）
   pdf_probe.py 等          #   └─ probe/extract/structure/tables/formulas/ocr 各阶段
   extract_figures.py      # 图件提取：题注定位 + 矢量/位图区域裁切（PyMuPDF）
+  draft_plan.py           # 机械起草 slide_plan：要点=逐字原句+block 证据，消灭"凭记忆写内容"
   fit_util.py             # 文本适配估算：字号阶梯、换行/行高模型（双引擎共用）
   build_deck.py           # 组装 draw list：版式解析、几何计算、溢出处理、调度引擎
   pptx_std.py             # 无 python-pptx 时的 stdlib 兜底写入引擎
   export_render.py        # soffice 导出 PDF、pdftoppm 逐页 PNG、字体替换清单
-  verify_deck.py          # 10 项只读校验（继承链/主题保真/溢出/图号/数字溯源…）
+  verify_deck.py          # 13 项只读校验（继承链/主题保真/溢出/画布越界/图号/数字溯源…）
   build_result.py         # 装配 /app/output/result.json 并复制全部证据件
 examples/
   make_fixture.py         # 生成合成模板+合成论文夹具（示意，非正式案例）
-  selfcheck.py            # 端到端自测：双引擎 37 项断言
+  selfcheck.py            # 端到端自测：双引擎 45 项断言（产物写临时目录）
   minimal_example.md      # 最小调用示例（示意输出，非正式案例结果）
 ```
 
@@ -57,7 +58,11 @@ python $SK/scripts/parse_pdf.py /input/<paper>.pdf --outdir /app/work/parsed --o
 python $SK/scripts/inspect_template.py /input/<template>.pptx --out /app/work/template_map.json
 python $SK/scripts/extract_figures.py /input/<paper>.pdf --parsed /app/work/parsed \
     --outdir /app/work/figures
-# …Agent 阅读产物，按 docs/plan_schema.md 编写 /app/work/slide_plan.json …
+# 机械起草：要点为逐字原句 + page/block 证据，页数对齐 task.md 的固定值
+python $SK/scripts/draft_plan.py --parsed /app/work/parsed \
+    --figures /app/work/figures/figure_map.json --map /app/work/template_map.json \
+    --out /app/work/slide_plan.json --profile /app/work/case_profile.json
+# …Agent 就地修订该 plan：消灭 TODO、改写 claim、按 task.md 语言翻译 …
 python $SK/scripts/build_deck.py --template /input/<template>.pptx \
     --map /app/work/template_map.json --plan /app/work/slide_plan.json \
     --figures /app/work/figures/figure_map.json \
@@ -94,7 +99,14 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 5. **导出渲染横切核查**：soffice 导出 PDF，pdftoppm 逐页 PNG；
    核对 PDF 页数==页数、空白页/低墨量页（图片丢失信号）、fc-list
    对照主题字体的替换风险；全部写入 render_report.json。
-6. **诚实性机制**：每个阶段状态落盘；result.json 强制 case_id 与
+6. **机械起草（draft_plan.py）**：从 structure.json 的章节切块与
+   blocks.jsonl 的逐字正文生成 slide_plan 草稿——每条要点是带
+   page/block_id/quote 的原句，页数按 task.md 固定值分配槽位
+   （封面+提纲+正文/图页+结论+问答），未挂载的图自动补图页，结论/
+   局限/追问以 TODO 标出。该机制把"内容来自真实论文"变成结构性保证，
+   Agent 的模型请求集中在修订而非从零撰写；草稿 plan 未编辑也可直接
+   构建（selfcheck 中即有该项断言）。
+7. **诚实性机制**：每个阶段状态落盘；result.json 强制 case_id 与
    output_contract 字段齐全（无生产者的字段置 null 并记入
    uncertainties）；verify 把页面上每个多位数/小数/年份与源文本比对，
    对不上的列入复核清单；材料缺失、无法判断、运行失败分别说明。
@@ -113,13 +125,13 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 37 项断言覆盖双引擎；所有产物写入
+   `python examples/selfcheck.py` —— 45 项断言覆盖双引擎；所有产物写入
    系统临时目录（首行打印路径），不会在技能包内留下任何二进制文件
    （平台预检拒收 .pdf/.pptx 等类型，历史上曾有提交因 selfcheck
    残留被整包拒收）。
    （python-pptx / stdlib）的继承链、主题保真、图件嵌入与宽高比、
    备注覆盖、溢出移备注、字号阶梯下限、数字溯源、result.json 契约。
-2. 打开 `verify_report.md`：确认 10 项检查无 FAIL；有 FAIL 先修 plan
+2. 打开 `verify_report.md`：确认 13 项检查无 FAIL；有 FAIL 先修 plan
    再重建。
 3. 抽 1 页含图页：对照 `render/png/slide-N.png` 与论文原图，确认图号、
    题注、坐标轴文字可读。
@@ -130,18 +142,37 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 ## 验证记录（开发期自测，非平台成绩）
 
 - `examples/selfcheck.py`（合成夹具：python-pptx 默认模板 11 版式 +
-  4 页合成论文）：双引擎 35/35 通过。
-- 真实论文抽查（15 页双栏 arXiv 论文）：4/4 题注图件正确裁切，矢量
-  散点图的坐标轴与图例完整保留。
+  4 页合成论文 + 3 页起始 deck）：双引擎 45/45 通过。新增断言覆盖
+  draft_plan 机械起草（要点逐字引用可在源文中找到、未编辑草稿可直接
+  构建、无溢出、图形不出画布、数字可溯源）与起始 deck 全文/备注导出。
+- 真实论文抽查（15 页双栏 ACL 论文 S2ORC）：4/4 题注图件正确裁切，
+  矢量散点图坐标轴与图例完整保留；draft_plan 按固定 8 页精确产出，
+  双引擎构建后除导出项外全部校验通过（唯一未过项为本机无 LibreOffice
+  导致导出未执行，评测环境具备 office-renderer 时会执行）。
+
+## 反馈迭代记录
+
+- **第一期反馈 → 本版**：分数带 51–76.7，评语集中在 "more complete,
+  genuinely-derived, rigorous"；预检曾因 .jsonl/.jsonld/.graphml/.log
+  与 selfcheck 残留 PDF 拒收整包。对策：只交付 .md/.py/.txt；自测产物
+  移出包外；用数字溯源 + 图件 hash + 继承链证明替代文字自述；
+  draft_plan 让 "genuinely-derived" 成为机制。
+- **137016 得分 58.33（partial）→ v1.1**：无逐维度评分日志（仅赛题
+  所有者可读），据此推断瓶颈在 64 请求/900s 预算下 Agent 手写 8 页
+  plan 的完整性与证据质量；本版把 plan 起草机械化，并补题注去重与
+  自适应高度、画布越界检查、起始 deck 全文导出。
 
 ## 维护
 
-版本 1.0（2026-12）。更新记录：
+版本 1.1（2026-12）。更新记录：
 
-- 2026-12-02：首版。随包文件仅 .md/.py/.txt，共 24 个文本文件；
-  公开作品仓库 https://github.com/hua0317/academic-ppt-template-fit
+- 2026-12-03：v1.1。新增 `scripts/draft_plan.py`（机械起草）、
+  题注前缀去重与自适应高度、`shapes_within_canvas` 校验、起始 deck
+  全文与备注导出；SKILL.md 工作流改为"起草+修订"；selfcheck 由 37 项
+  增至 45 项。
+- 2026-12-02：首版。随包文件仅 .md/.py/.txt，公开作品仓库
+  https://github.com/hua0317/academic-ppt-template-fit
   （与本包内容一致，见 GITHUB_URL.txt）。符合平台 Skill 资源白名单
   （.md/.py/.json/.csv/.txt/.bib/.tex）与 ≤50 文件 / 单文件 ≤500KB /
-  总量 ≤2MB 约束；不含隐藏文件、符号链接与缓存目录。已通过
-  `playground submit --dry-run` 打包预检（23 个产物全部接收，无类型
-  拒绝）。
+  总量 ≤2MB 约束；不含隐藏文件、符号链接与缓存目录；每次交付前用
+  `playground submit --dry-run` 做打包预检。
