@@ -8,25 +8,26 @@ Checks (each produces a pass/fail plus machine-readable detail):
   2. inheritance chain        slide -> slideLayout -> slideMaster ->
                               theme relationships all resolve (the proof
                               that the template was really applied);
-  3. theme fidelity           theme part bytes identical to the
-                              template's (fonts/colours untouched);
+  3. theme fidelity           theme colour scheme + font scheme identical
+                              to the template's (bytes, else semantics);
   4. per-page overflow        text re-estimated against actual shape
-                              geometry; any shape whose estimate exceeds
-                              its box is listed per page;
-  5. image fidelity           every planned figure's sha256 is found in
+                              geometry (own xfrm, or inherited from the
+                              layout/master via inspect_template);
+  5. shapes within canvas     no shape crosses the slide edge;
+  6. image fidelity           every planned figure's sha256 is found in
                               ppt/media; displayed aspect ratio within
                               2% of the pixel aspect (no stretching);
-  6. figure numbering         "图N / Fig.N" references in slide text vs
+  7. figure numbering         "图N / Fig.N" references in slide text vs
                               inserted figures — mismatches listed;
-  7. notes coverage           slides without speaker notes listed;
-  8. fact spot-check          numeric tokens (decimals, %, years) in
+  8. notes coverage           slides without speaker notes listed;
+  9. fact spot-check          numeric tokens (decimals, %, years) in
                               slide text that do NOT appear anywhere in
                               the parsed source text are listed for the
                               agent to re-check against the paper;
-  9. render consistency       when render_report.json is given: PDF page
+ 10. render consistency       when render_report.json is given: PDF page
                               count == slide count, blank/ink anomalies
                               and font substitutions carried over;
- 10. batch consistency        title geometry and body size ladder
+ 11. batch consistency        title geometry and body size ladder
                               distribution across the whole deck.
 
 Stdlib only. Exit code 0 even when issues are found — the report, not
@@ -282,6 +283,7 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report):
     title_geoms, body_sizes = {}, {}
     all_refs, overflow_pages, no_notes = set(), [], []
     aspect_bad, unmatched_numbers = [], {}
+    offcanvas = []
     for idx, sp in enumerate(slide_parts, 1):
         root = ET.fromstring(zf.read(sp))
         page = {"slide": idx, "part": sp}
@@ -309,6 +311,23 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report):
                     over = h - bh_pt
                     if over > 6:
                         max_over = max(max_over, over)
+            if box:
+                # off-canvas: any explicit shape crossing the slide edge
+                x, y, cx, cy = box
+                if x < -1000 or y < -1000 or x + cx > ss[0] + 1000 \
+                        or y + cy > ss[1] + 1000:
+                    nv = el.find("{%s}nvSpPr/{%s}cNvPr" % (P, P))
+                    if nv is None:
+                        nv = el.find("{%s}nvPicPr/{%s}cNvPr" % (P, P))
+                    offcanvas.append({"slide": idx,
+                                      "shape": nv.get("name")
+                                      if nv is not None else tag,
+                                      "right_in": round((x + cx) / 914400, 2),
+                                      "bottom_in":
+                                          round((y + cy) / 914400, 2),
+                                      "canvas_in": [round(ss[0] / 914400, 2),
+                                                    round(ss[1] / 914400, 2)]
+                                      })
             if tag == "pic" and box:
                 blip = el.find(".//{%s}blip" % A)
                 if blip is not None:
@@ -364,6 +383,7 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report):
 
     ok("text_overflow", not overflow_pages,
        {"pages_over_6pt": overflow_pages})
+    ok("shapes_within_canvas", not offcanvas, {"off_canvas": offcanvas})
     ok("image_aspect_preserved", not aspect_bad, {"violations": aspect_bad})
     ok("speaker_notes", not no_notes,
        {"slides_without_notes": no_notes})
