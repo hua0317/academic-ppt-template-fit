@@ -144,6 +144,24 @@ def build_template(path):
     prs.save(path)
 
 
+def build_starting_deck(template_path, path):
+    """A 3-slide 'previous attempt' deck: used to check that
+    inspect_template dumps the full text + notes of an existing deck."""
+    from pptx import Presentation
+    prs = Presentation(template_path)
+    lay = prs.slide_layouts[1]
+    for t, b, note in [
+            ("旧稿标题页", "旧稿要点一：STARTING-DECK-MARKER-9x7",
+             "旧稿备注：OLD-NOTES-MARKER-4f2"),
+            ("旧稿方法页", "旧稿方法描述", "旧备注二"),
+            ("旧稿结果页", "旧稿结果描述", "旧备注三")]:
+        s = prs.slides.add_slide(lay)
+        s.shapes.title.text = t
+        s.placeholders[1].text = b
+        s.notes_slide.notes_text_frame.text = note
+    prs.save(path)
+
+
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else "fixture"
     os.makedirs(outdir, exist_ok=True)
@@ -151,6 +169,7 @@ def main():
     tpl = os.path.join(outdir, "template.pptx")
     build_paper(paper)
     build_template(tpl)
+    build_starting_deck(tpl, os.path.join(outdir, "deck.pptx"))
     with open(os.path.join(outdir, "case.json"), "w",
               encoding="utf-8") as fh:
         json.dump({
