@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""End-to-end self-check on the SYNTHETIC fixture (not a contest case).
+
+Pipeline: make_fixture -> probe_case -> parse_pdf -> inspect_template ->
+extract_figures -> build_deck (both engines) -> verify_deck ->
+export_render (degrades honestly without LibreOffice) -> build_result.
+
+Assertions cover: template inheritance chain, theme byte-identity,
+planned figures embedded with preserved aspect ratio, speaker notes on
+every slide, overflow policy (bullets moved to notes, never below the
+font ladder minimum), numeric fact spot-check against the source, and
+the result.json contract fields.
+
+Usage:  python selfcheck.py [workdir]
+
+The workdir defaults to a fresh directory under the system temp dir —
+never inside the skill package, so a self-check run can never leave
+binary artifacts (pdf/png/pptx) behind in the submission directory
+(the platform precheck rejects non-whitelist file types).
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.join(HERE, "..", "scripts")
+OUT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else \
+    tempfile.mkdtemp(prefix="pptfit_selfcheck_")
+FIX = os.path.join(OUT, "fixture")
+WORK = os.path.join(OUT, "work")
+OUTPUT = os.path.join(OUT, "output")
+
+CHECKS = []
+
+
+def check(name, ok, detail=""):
+    CHECKS.append((name, bool(ok), detail))
+    print("[%s] %s%s" % ("PASS" if ok else "FAIL", name,
+                         (" — " + detail) if detail and not ok else ""))
+
+
+def run(script, *args, expect=0):
+    cmd = [sys.executable, os.path.join(SCRIPTS, script)] + list(args)
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if p.returncode != expect:
+        print("---- %s stdout ----\n%s\n---- stderr ----\n%s"
+              % (script, p.stdout[-2000:], p.stderr[-2000:]))
+    return p
+
+
+def make_plan(path, figdir):
+    fig1 = os.path.join(figdir, "fig1.png")
+    fig2 = os.path.join(figdir, "fig2.png")
+    plan = {
+        "case_id": "fixture-001",
+        "language": "zh",
+        "audience": "组会（导师与同学）",
+        "duration_minutes": 10,
+        "replace_existing": True,
+        "add_page_numbers": True,
+        "slides": [
+            {"n": 1, "layout": "Title Slide", "page_type": "cover",
+             "title": "覆盖引导解码用于合成信号恢复",
+             "subtitle": "Alice Testauthor 等 · 组会汇报 · 10 分钟",
+             "notes": "开场 30 秒：说明选题动机与汇报结构。"},
+            {"n": 2, "layout": "Title and Content", "page_type": "outline",
+             "title": "汇报提纲",
+             "bullets": [
+                 {"text": "研究问题：低采样率下的信号恢复", "level": 1},
+                 {"text": "方法：覆盖引导的迭代解码", "level": 1},
+                 {"text": "结果：91.4% 恢复准确率", "level": 1},
+                 {"text": "局限与结论", "level": 1}],
+             "notes": "用 20 秒交代四段式主线。"},
+            {"n": 3, "layout": "Title and Content", "page_type": "content",
+             "title": "研究问题与动机",
+             "claim": "低采样率下现有恢复方法精度不足",
+             "bullets": [
+                 {"text": "采样率 0.25 时基线方法准确率仅 80.1%",
+                  "level": 1,
+                  "evidence": [{"page": 1, "quote": "outperforming the "
+                                "strongest baseline by 11.3 points"}]},
+                 {"text": "目标：在低采样率下稳定提升恢复精度", "level": 1}],
+             "notes": "强调问题设定：合成基准含 2400 条信号。"},
+            {"n": 4, "layout": "Two Content", "page_type": "figure",
+             "title": "方法：覆盖引导解码（CovDec）",
+             "claim": "覆盖图重加权残差使残差快速衰减",
+             "bullets": [
+                 {"text": "维护采样支撑集的覆盖图", "level": 1,
+                  "evidence": [{"page": 2, "quote": "keeps a running "
+                                "coverage map"}]},
+                 {"text": "每次迭代后重加权残差", "level": 1},
+                 {"text": "单次扫描 O(n log n) 时间、128 MB 内存",
+                  "level": 1,
+                  "evidence": [{"page": 2, "quote": "O(n log n) time and "
+                                "128 MB"}]}],
+             "figure": {"fig_id": "fig1", "image": fig1,
+                        "label": "Figure 1",
+                        "caption": "CovDec 残差随迭代衰减"},
+             "notes": "指图讲解：横轴迭代次数，纵轴残差。"},
+            {"n": 5, "layout": "Two Content", "page_type": "figure",
+             "title": "结果：准确率全面领先",
+             "claim": "CovDec 在采样率 0.25 达到 91.4%，领先 11.3 个百分点",
+             "bullets": [
+                 {"text": "采样率 0.25：CovDec 91.4% vs 贪心 80.1%",
+                  "level": 1,
+                  "evidence": [{"page": 3, "quote": "91.4"}]},
+                 {"text": "F1：0.90 vs 0.79", "level": 1,
+                  "evidence": [{"page": 3, "quote": "0.90 versus 0.79"}]},
+                 {"text": "采样率低于 0.30 时差距进一步拉大", "level": 1}],
+             "figure": {"fig_id": "fig2", "image": fig2,
+                        "label": "Figure 2",
+                        "caption": "不同采样率下的恢复准确率"},
+             "notes": "对照 Figure 2 的两条曲线讲差距。"},
+            {"n": 6, "layout": "Title and Content", "page_type": "content",
+             "title": "局限",
+             "claim": "方法假设噪声平稳，支撑集漂移时退化",
+             "bullets": [
+                 {"text": "假设噪声模型平稳", "level": 1,
+                  "evidence": [{"page": 4, "quote": "stationary noise "
+                                "model"}]},
+                 {"text": "支撑集随时间漂移时性能退化", "level": 1}],
+             "notes": "主动说明边界条件，预防评委追问。"},
+            {"n": 7, "layout": "Title and Content",
+             "page_type": "conclusion",
+             "title": "结论",
+             "claim": "覆盖引导在静态采样设定下是实用的改进",
+             "bullets": [
+                 {"text": "低采样率下准确率提升 11.3 个百分点",
+                  "level": 1},
+                 {"text": "内存开销 modest（128 MB）", "level": 1}],
+             "notes": "一句话收束：静态场景推荐使用。"},
+            {"n": 8, "layout": "Title and Content",
+             "page_type": "content",
+             "title": "讨论与问答（溢出策略演示页）",
+             "bullets": [{"text": "备用要点 %d：用于演示溢出时移动到备注"
+                          "而不压缩字号的策略，句子需要足够长才能占满一"
+                          "行以上的空间并触发估算器的换行累计" % i,
+                          "level": 1} for i in range(1, 16)],
+             "notes": "此页故意放入 15 条长要点，验证溢出处理。"},
+        ],
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(plan, fh, ensure_ascii=False, indent=2)
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    print("selfcheck workdir: %s" % OUT)
+    subprocess.run([sys.executable, os.path.join(HERE, "make_fixture.py"),
+                    FIX], check=True, capture_output=True, timeout=300)
+    check("fixture generated",
+          os.path.isfile(os.path.join(FIX, "paper.pdf")) and
+          os.path.isfile(os.path.join(FIX, "template.pptx")))
+
+    tpl = os.path.join(FIX, "template.pptx")
+    paper = os.path.join(FIX, "paper.pdf")
+    parsed = os.path.join(WORK, "parsed")
+    figdir = os.path.join(WORK, "figures")
+    tmap = os.path.join(WORK, "template_map.json")
+
+    p = run("probe_case.py", "--input", FIX, "--work", WORK)
+    check("probe_case", p.returncode == 0)
+    prof = json.load(open(os.path.join(WORK, "case_profile.json"),
+                          encoding="utf-8"))
+    check("probe found template+paper",
+          prof.get("template") and prof.get("papers"))
+
+    p = run("parse_pdf.py", paper, "--outdir", parsed)
+    check("parse_pdf", p.returncode == 0)
+
+    p = run("inspect_template.py", tpl, "--out", tmap)
+    check("inspect_template", p.returncode == 0)
+    tm = json.load(open(tmap, encoding="utf-8"))
+    check("template has >=11 layouts", len(tm["layouts"]) >= 11,
+          str(len(tm["layouts"])))
+
+    p = run("extract_figures.py", paper, "--parsed", parsed,
+            "--outdir", figdir)
+    fmap = json.load(open(os.path.join(figdir, "figure_map.json"),
+                          encoding="utf-8"))
+    n_cap = sum(1 for f in fmap["figures"] if f.get("label"))
+    check("figures extracted with captions", n_cap >= 2,
+          "captioned=%d" % n_cap)
+
+    plan_path = os.path.join(WORK, "slide_plan.json")
+    make_plan(plan_path, figdir)
+
+    for engine in ("pptx", "std"):
+        try:
+            __import__("pptx")
+        except ImportError:
+            if engine == "pptx":
+                print("[SKIP] pptx engine (python-pptx not installed)")
+                continue
+        deck = os.path.join(WORK, "deck_%s.pptx" % engine)
+        wdir = os.path.join(WORK, engine)
+        os.makedirs(wdir, exist_ok=True)
+        p = run("build_deck.py", "--template", tpl, "--map", tmap,
+                "--plan", plan_path, "--figures",
+                os.path.join(figdir, "figure_map.json"),
+                "--out", deck, "--work", wdir, "--engine", engine)
+        check("build_deck[%s]" % engine,
+              p.returncode == 0 and os.path.isfile(deck))
+
+        vr = os.path.join(wdir, "verify_report.json")
+        p = run("verify_deck.py", "--deck", deck, "--template", tpl,
+                "--plan", plan_path, "--build",
+                os.path.join(wdir, "build_log.json"),
+                "--parsed", parsed, "--out", vr)
+        rep = json.load(open(vr, encoding="utf-8"))
+        c = rep["checks"]
+        check("inheritance chain [%s]" % engine,
+              c["inheritance_chain"]["pass"])
+        check("theme fidelity [%s]" % engine, c["theme_fidelity"]["pass"])
+        check("figures embedded [%s]" % engine,
+              c["planned_figures_present"]["pass"])
+        check("aspect preserved [%s]" % engine,
+              c["image_aspect_preserved"]["pass"])
+        check("notes on all slides [%s]" % engine,
+              c["speaker_notes"]["pass"],
+              json.dumps(c["speaker_notes"]["detail"]))
+        check("no text overflow [%s]" % engine,
+              c["text_overflow"]["pass"],
+              json.dumps(c["text_overflow"]["detail"],
+                         ensure_ascii=False)[:300])
+        check("figure refs resolve [%s]" % engine,
+              c["figure_references"]["pass"],
+              json.dumps(c["figure_references"]["detail"]))
+        check("numbers traced to source [%s]" % engine,
+              c["numeric_fact_spotcheck"]["pass"],
+              json.dumps(c["numeric_fact_spotcheck"]["detail"],
+                         ensure_ascii=False)[:300])
+        # the stdlib-written deck must also parse under python-pptx
+        # (validates relationships/content-types against a real reader)
+        try:
+            from pptx import Presentation
+            check("deck parses under python-pptx [%s]" % engine,
+                  len(list(Presentation(deck).slides)) == 8)
+        except ImportError:
+            pass
+        except Exception as exc:
+            check("deck parses under python-pptx [%s]" % engine, False,
+                  str(exc))
+
+        blog = json.load(open(os.path.join(wdir, "build_log.json"),
+                              encoding="utf-8"))
+        s8 = [s for s in blog["slides"] if s["n"] == 8][0]
+        check("overflow bullets moved to notes [%s]" % engine,
+              len(s8["report"].get("moved_to_notes", [])) >= 1)
+        sizes = blog.get("body_size_distribution", {})
+        check("font ladder respected [%s]" % engine,
+              all(int(k) >= 12 for k in sizes), str(sizes))
+
+        rend = os.path.join(wdir, "render")
+        run("export_render.py", "--deck", deck, "--map", tmap,
+            "--outdir", rend)
+        rr = json.load(open(os.path.join(rend, "render_report.json"),
+                            encoding="utf-8"))
+        if rr.get("error"):
+            print("[info] export skipped on this machine: %s"
+                  % rr["error"])
+        else:
+            check("pdf pages == slides [%s]" % engine,
+                  rr.get("pdf_pages") == 8, str(rr.get("pdf_pages")))
+            check("no blank rendered pages [%s]" % engine,
+                  not rr.get("blank_pages"))
+
+        outdir = os.path.join(OUTPUT, engine)
+        p = run("build_result.py", "--case", os.path.join(FIX,
+                "case.json"), "--work", wdir, "--outdir", outdir,
+                "--deck", deck, "--render",
+                os.path.join(rend, "render_report.json"))
+        res = json.load(open(os.path.join(outdir, "result.json"),
+                             encoding="utf-8"))
+        check("result.json assembled [%s]" % engine, p.returncode == 0)
+        check("case_id + contract fields [%s]" % engine,
+              res.get("case_id") == "fixture-001" and
+              all(k in res for k in
+                  ("deck", "evidence_map", "render", "status")))
+        check("evidence map has per-slide entries [%s]" % engine,
+              os.path.isfile(os.path.join(outdir, "evidence_map.json")))
+
+    n_fail = sum(1 for _n, ok, _d in CHECKS if not ok)
+    print("\n%d checks, %d failed" % (len(CHECKS), n_fail))
+    return 1 if n_fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
