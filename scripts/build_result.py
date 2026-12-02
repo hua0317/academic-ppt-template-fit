@@ -232,17 +232,42 @@ def main(argv):
         "artifacts": artifacts,
     }
 
-    # --- echo the original output_contract fields (may sit one level deep)
+    # --- echo the original output_contract fields (may sit one level deep),
+    # mapping field names onto the artifacts this run actually produced
     oc = (case or {}).get("output_contract")
     if oc is None and isinstance(case, dict):
         for v in case.values():
             if isinstance(v, dict) and "output_contract" in v:
                 oc = v["output_contract"]
                 break
+
+    def _contract_value(field):
+        f = field.lower()
+        if re.search(r"pptx|deck|presentation|演示|幻灯", f):
+            return deck_out
+        if re.search(r"pdf|render|preview|导出|渲染", f):
+            return (render or {}).get("pdf")
+        if re.search(r"evidence|map|溯源|证据|映射", f):
+            return result["evidence_map"]
+        if re.search(r"note|讲稿|备注|讲者", f):
+            return "speaker notes embedded in deck.pptx (per slide)"
+        if re.search(r"status|状态", f):
+            return status
+        if re.search(r"verif|check|校验|核对|qa", f):
+            return os.path.join(outdir, "verify_report.json") \
+                if verify else None
+        if re.search(r"log|record|版本|记录", f):
+            return os.path.join(outdir, "build_log.json") \
+                if build_log else None
+        return None
+
     if isinstance(oc, dict):
         for field in oc:
-            if field not in result:
-                result[field] = None
+            if field in result:
+                continue
+            val = _contract_value(field)
+            result[field] = val
+            if val is None:
                 uncertainties.append(
                     "output_contract field %r has no dedicated producer in "
                     "this skill run; set to null" % field)
