@@ -1,4 +1,4 @@
-﻿# 最小调用示例（示意）
+# 最小调用示例（示意）
 
 > 本示例使用 `make_fixture.py` 生成的**合成**模板与**合成**论文，
 > 所有输出均为示意，用于说明接口与流程；**不是**平台正式案例，也
@@ -23,9 +23,12 @@ python $SK/scripts/parse_pdf.py fixture/paper.pdf --outdir work/parsed
 python $SK/scripts/inspect_template.py fixture/template.pptx --out work/template_map.json
 python $SK/scripts/extract_figures.py fixture/paper.pdf --parsed work/parsed \
     --outdir work/figures
-# Agent 阅读 work/template_map.md、work/parsed/fulltext.md、
-# work/figures/figure_map.json，编写 work/slide_plan.json（架构见
-# docs/plan_schema.md）
+# 机械起草 plan：要点为逐字原句 + page/block 证据，页数对齐 task.md
+python $SK/scripts/draft_plan.py --parsed work/parsed \
+    --figures work/figures/figure_map.json --map work/template_map.json \
+    --out work/slide_plan.json --profile work/case_profile.json --max-slides 8
+# Agent 就地修订 work/slide_plan.json：消灭 TODO、改写每页 claim、
+# 按 task.md 语言翻译（架构见 docs/plan_schema.md）
 python $SK/scripts/build_deck.py --template fixture/template.pptx \
     --map work/template_map.json --plan work/slide_plan.json \
     --figures work/figures/figure_map.json --out output/deck.pptx --work work
@@ -57,7 +60,8 @@ python $SK/scripts/build_result.py --case fixture/case.json --work work \
  "uncertainties": []}
 ```
 
-完整自测（37 项断言，含溢出移备注、图件 hash 核对、数字溯源）：
+完整自测（45 项断言，含溢出移备注、图件 hash 核对、数字溯源、机械起草
+plan 的逐字引用与可构建性）：
 
 ```bash
 python examples/selfcheck.py
