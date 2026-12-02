@@ -320,18 +320,10 @@ def build_draw_list(plan, tmap, fmap, log):
                     "%d pt minimum" % (len(rep["moved_to_notes"]),
                                        fit_util.BODY_LADDER_PT[-1]))
 
-        # --- figure + caption
+        # --- figure + caption (caption height first, then fit the
+        # picture into what remains, so neither can overflow)
         if fig_spec and fig_rect:
             from pptx_std import img_size  # stdlib image probing
-            try:
-                iw, ih = img_size(fig_spec["_image"])
-            except Exception as exc:
-                rep["warnings"].append("cannot read image size: %s" % exc)
-                iw, ih = (4, 3)
-            fitted = fit_rect(iw, ih, fig_rect)
-            shapes.append({"kind": "pic", "image": fig_spec["_image"],
-                           "rect": fitted,
-                           "ph": {"idx": pic_ph["idx"]} if pic_ph else None})
             cap = fig_spec.get("caption") or (fig_entry or {}).get("caption") \
                 or ""
             src = fig_spec.get("source") or (
@@ -340,20 +332,57 @@ def build_draw_list(plan, tmap, fmap, log):
                     (fig_entry or {}).get("page", "?")))
             label = fig_spec.get("label") or (fig_entry or {}).get("label") \
                 or ""
+            # captions usually already carry "Figure N:"/"图N：": avoid the
+            # duplicated prefix "Figure 1: Figure 1: ..."
+            cap = re.sub(r"^\s*(figure|fig\.?|图)\s*[0-9]+[a-zA-Z]?"
+                         r"[::．、\s]\s*", "", cap, flags=re.I)
             cap_text = ("%s: %s" % (label, cap) if label else cap).strip()
-            cap_text = (cap_text[:180] + "…") if len(cap_text) > 180 \
+            cap_text = (cap_text[:150] + "…") if len(cap_text) > 150 \
                 else cap_text
             full_cap = ("%s（来源：%s）" % (cap_text, src)) if cap_text \
                 else "（来源：%s）" % src
-            # size the caption box to the estimated line count so the
-            # caption itself never overflows (verify re-estimates with
-            # the same model)
-            cap_h_pt = fit_util.block_height_pt(
-                [(full_cap, 1)], CAPTION_PT,
-                (fitted[2] - int(0.25 * EMU_IN)) / EMU_PT)
-            cap_h = min(int(cap_h_pt * EMU_PT) + int(0.18 * EMU_IN),
-                        int(0.9 * EMU_IN))
-            cy = fitted[1] + fitted[3] + int(0.05 * EMU_IN)
+            try:
+                iw, ih = img_size(fig_spec["_image"])
+            except Exception as exc:
+                rep["warnings"].append("cannot read image size: %s" % exc)
+                iw, ih = (4, 3)
+            # iterate: the picture is centred so its width may be smaller
+            # than the band, which makes the caption need more lines;
+            # cap_h grows monotonically and converges in 2-3 passes, and
+            # verify_deck re-estimates with the same final geometry
+            gap = int(0.05 * EMU_IN)
+            cap_h = int(0.3 * EMU_IN)
+            fitted = None
+            for _ in range(3):
+                pic_band = fig_rect[3] - cap_h - gap
+                if pic_band < int(1.0 * EMU_IN):
+                    pic_band = int(1.0 * EMU_IN)
+                    cap_h = max(int(0.3 * EMU_IN),
+                                fig_rect[3] - pic_band - gap)
+                    rep["substitutions"].append(
+                        "caption band limited so the picture stays >=1in "
+                        "high; a long caption may need manual shortening")
+                new_fit = fit_rect(iw, ih, (fig_rect[0], fig_rect[1],
+                                            fig_rect[2], pic_band))
+                cap_w_pt = (new_fit[2] - int(0.25 * EMU_IN)) / EMU_PT
+                new_cap_h = int(fit_util.block_height_pt(
+                    [(full_cap, 1)], CAPTION_PT, cap_w_pt) * EMU_PT) \
+                    + int(0.15 * EMU_IN)
+                fitted = new_fit
+                if abs(new_cap_h - cap_h) <= int(0.02 * EMU_IN):
+                    break
+                cap_h = new_cap_h
+            shapes.append({"kind": "pic", "image": fig_spec["_image"],
+                           "rect": fitted,
+                           "ph": {"idx": pic_ph["idx"]} if pic_ph else None})
+            cy = fitted[1] + fitted[3] + gap
+            # never let the caption run past the canvas bottom
+            bottom = ss["cy"] - int(0.12 * EMU_IN)
+            if cy + cap_h > bottom:
+                cap_h = max(int(0.22 * EMU_IN), bottom - cy)
+                rep["substitutions"].append(
+                    "caption box clamped to the canvas bottom; consider a "
+                    "shorter caption or a smaller max_height_in")
             shapes.append({"kind": "box", "name": "Figure caption",
                            "rect": (fitted[0], cy, fitted[2], cap_h),
                            "paras": [{"text": full_cap,
