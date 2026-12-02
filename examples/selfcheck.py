@@ -51,6 +51,13 @@ def run(script, *args, expect=0):
     return p
 
 
+def read(path):
+    try:
+        return open(path, encoding="utf-8").read()
+    except Exception:
+        return ""
+
+
 def make_plan(path, figdir):
     fig1 = os.path.join(figdir, "fig1.png")
     fig2 = os.path.join(figdir, "fig2.png")
@@ -177,6 +184,15 @@ def main():
     check("template has >=11 layouts", len(tm["layouts"]) >= 11,
           str(len(tm["layouts"])))
 
+    # starting deck: full text + notes must be dumped for re-planning
+    deck_in = os.path.join(FIX, "deck.pptx")
+    dmap = os.path.join(WORK, "deck_map.json")
+    run("inspect_template.py", deck_in, "--out", dmap)
+    dtxt = read(os.path.join(WORK, "deck_map_deck_text.md"))
+    check("starting deck text dumped",
+          "STARTING-DECK-MARKER-9x7" in dtxt and
+          "OLD-NOTES-MARKER-4f2" in dtxt, dtxt[:120])
+
     p = run("extract_figures.py", paper, "--parsed", parsed,
             "--outdir", figdir)
     fmap = json.load(open(os.path.join(figdir, "figure_map.json"),
@@ -184,6 +200,55 @@ def main():
     n_cap = sum(1 for f in fmap["figures"] if f.get("label"))
     check("figures extracted with captions", n_cap >= 2,
           "captioned=%d" % n_cap)
+
+    # mechanical draft: every bullet must be a verbatim source sentence
+    # with evidence, and the plan must build without manual edits
+    draft_path = os.path.join(WORK, "slide_plan_draft.json")
+    p = run("draft_plan.py", "--parsed", parsed,
+            "--figures", os.path.join(figdir, "figure_map.json"),
+            "--map", tmap, "--out", draft_path, "--max-slides", "8")
+    dp = json.load(open(draft_path, encoding="utf-8")) if \
+        os.path.isfile(draft_path) else None
+    check("draft_plan produced", bool(dp))
+    if dp:
+        d_bul = [b for s in dp["slides"] for b in s.get("bullets", [])]
+        check("draft bullets carry evidence", d_bul and all(
+            b.get("evidence") for b in d_bul
+            if "TODO" not in b.get("text", "")))
+        src = read(os.path.join(parsed, "fulltext.md"))
+        quotes = [e["quote"] for b in d_bul for e in b.get("evidence", [])
+                  if e.get("quote")]
+        norm = " ".join(src.split())
+        check("draft quotes are verbatim", bool(quotes) and all(
+            " ".join(q.split()) in norm for q in quotes[:20]),
+            str([q for q in quotes[:20]
+                 if " ".join(q.split()) not in norm][:2]))
+        draft_deck = os.path.join(WORK, "deck_draft.pptx")
+        ddir = os.path.join(WORK, "draft")
+        os.makedirs(ddir, exist_ok=True)
+        p = run("build_deck.py", "--template", tpl, "--map", tmap,
+                "--plan", draft_path,
+                "--figures", os.path.join(figdir, "figure_map.json"),
+                "--out", draft_deck, "--work", ddir, "--engine", "std")
+        check("draft plan builds unedited", p.returncode == 0)
+        vr = os.path.join(ddir, "verify_report.json")
+        run("verify_deck.py", "--deck", draft_deck, "--template", tpl,
+            "--plan", draft_path, "--build",
+            os.path.join(ddir, "build_log.json"), "--parsed", parsed,
+            "--out", vr)
+        if os.path.isfile(vr):
+            rep = json.load(open(vr, encoding="utf-8"))
+            c = rep["checks"]
+            check("draft deck overflow-free",
+                  c["text_overflow"]["pass"],
+                  json.dumps(c["text_overflow"]["detail"])[:200])
+            check("draft deck within canvas",
+                  c["shapes_within_canvas"]["pass"],
+                  json.dumps(c["shapes_within_canvas"]["detail"])[:200])
+            check("draft deck numbers traced",
+                  c["numeric_fact_spotcheck"]["pass"],
+                  json.dumps(c["numeric_fact_spotcheck"]
+                             ["detail"], ensure_ascii=False)[:200])
 
     plan_path = os.path.join(WORK, "slide_plan.json")
     make_plan(plan_path, figdir)
