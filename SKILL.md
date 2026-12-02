@@ -34,8 +34,9 @@ It is built for the Harbor runtime contract: input under `/input`, work
 under `/app/work`, deliverables under `/app/output` including
 `result.json` with the case's `case_id` and all original
 `output_contract` fields. Budget: ~64 model requests / 900 s — the
-workflow below is designed to need **at most ~10 model turns**; spend
-them on reading the paper and writing the slide plan, not on plumbing.
+workflow below is designed to need **at most ~12 model turns**; spend
+them on reading the paper and refining the mechanically drafted slide
+plan, not on plumbing or writing content from scratch.
 
 ## Step 0 — probe (1 command, no thinking first)
 
@@ -72,34 +73,41 @@ limitation — never invent content.
 
 If the case also supplies a **starting deck**, run
 `inspect_template.py <deck.pptx> --out /app/work/deck_map.json` on it as
-well: its `existing_slides` section tells you what the old deck already
-contains. The default plan mode (`replace_existing: true`) rebuilds all
-slides on the *template* using the paper + the old deck's content as
-sources; set `replace_existing: false` only if the task asks to keep the
-old slides and append.
+well: besides the layout map it writes `deck_map_deck_text.md` with the
+**full text and notes of every existing slide** — mine that as an extra
+content source when re-planning. The default
+`replace_existing: true` rebuilds all slides on the *template*; set it
+to `false` only if the task asks to keep the old slides and append.
 
-## Step 2 — author the slide plan (your main intellectual work)
+## Step 2 — draft the plan mechanically, then refine it (the core turn)
 
-Write `/app/work/slide_plan.json` following **`docs/plan_schema.md`**
-(schema, page-type rules, layout policy). Core rules:
+Get a **mechanically drafted plan whose bullets are verbatim source
+sentences with page/block evidence** first; this guarantees the deck is
+derived from the actual paper and saves model budget:
 
-- Slide count, language, audience and duration come from `task.md` /
-  `case.json`, not from habit.
-- Storyline: 问题 → 方法 → 结果 → 局限/结论, one claim per slide
-  (`claim` field); cover, outline, content, figure, conclusion pages as
-  needed.
-- Every bullet that states a fact/number carries `evidence` with the
-  source page and a verbatim quote; figure slides use `fig_id`s from
-  `figure_map.json` and keep the source's own figure numbering
-  (图3 stays 图3).
-- Numbers must be copied verbatim from `fulltext.md` — the verifier
-  cross-checks every multi-digit/decimal/year token on the slides
-  against the source text.
-- Notes: what the speaker says, anticipates (Q&A), or had to move off
-  the slide — not a copy of the bullets.
-- Use only layouts listed in `template_map.md`; prefer the layout whose
-  placeholders match the page (e.g. a two-content or picture layout for
-  figure pages).
+```bash
+python $SK/scripts/draft_plan.py --parsed /app/work/parsed \
+    --figures /app/work/figures/figure_map.json \
+    --map /app/work/template_map.json --out /app/work/slide_plan.json \
+    --profile /app/work/case_profile.json [--max-slides N]
+```
+
+Then **edit `/app/work/slide_plan.json` in place** following
+**`docs/plan_schema.md`**. Refinement is the intellectual work:
+
+- Resolve every `TODO` from the real paper text (结论、局限、追问点)。
+  一个留有 TODO 的 plan 视为未完成。
+- 把每页 `claim` 改写成一句可讲的结论句；要点按本页真实重点取舍、
+  合并（数字必须保持原样）。
+- 页数、语言、听众、时长以 task.md / case.json 为准；若要求中文汇报，
+  翻译句子但保持每个数字与图表编号与原文一致，`evidence.quote`
+  保留原文语言。
+- 图页使用 figure_map.json 的 `fig_id`，图号沿用源编号（图3 stays 图3）。
+- 只用 `template_map.md` 中存在的版式。
+
+Numbers are copied verbatim from `fulltext.md` — the verifier
+cross-checks every multi-digit/decimal/year token on slides against the
+source. Notes: 讲解顺序、强调点、预期追问，而不是重复要点。
 
 ## Step 3 — build the deck (1 command)
 
@@ -178,9 +186,11 @@ at the end) — a partial result that says its limits beats a missing one.
 - **扫描件 PDF** — parse_pdf 的 OCR 阶段自动降级并逐页标注可信度。
 - **导出失败** — render_report 记录 `error`，result.json 降为
   `partial`；不得伪造 PDF/PNG。
-- **预算紧张** — 优先级：probe → parse/inspect → plan → build →
-  result.json → export → verify → 修复。任何时刻都要有一个诚实的
-  result.json。
+- **预算紧张** — 优先级：(1) probe + parse + inspect + extract_figures +
+  **draft_plan** → (2) 最小诚实 `result.json`（build_result 可先跑）→
+  (3) 修订 plan 消灭 TODO → build → (4) export + verify → (5) 修复再跑
+  3–4。draft_plan 让第 3 步只需改十几处而不是从零写 8 页。任何时刻都要
+  有一个诚实的 result.json。
 
 ## What this skill does NOT do
 
