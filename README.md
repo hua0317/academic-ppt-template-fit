@@ -138,9 +138,9 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 
 版本 1.0（2026-12）。更新记录：
 
-- 2026-12-02：首版。随包文件仅 .md/.py，共 23 个文本文件（本次未附
-  GITHUB_URL.txt，自愿放弃 5 分附加分，可随时补放），符合平台 Skill
-  资源白名单
+- 2026-12-02：首版。随包文件仅 .md/.py/.txt，共 24 个文本文件；
+  公开作品仓库 https://github.com/hua0317/academic-ppt-template-fit
+  （与本包内容一致，见 GITHUB_URL.txt）。符合平台 Skill 资源白名单
   （.md/.py/.json/.csv/.txt/.bib/.tex）与 ≤50 文件 / 单文件 ≤500KB /
   总量 ≤2MB 约束；不含隐藏文件、符号链接与缓存目录。已通过
   `playground submit --dry-run` 打包预检（23 个产物全部接收，无类型
