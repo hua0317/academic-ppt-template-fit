@@ -304,6 +304,43 @@ def to_markdown(m):
     return "\n".join(lines) + "\n"
 
 
+def deck_text_markdown(m):
+    """Full text + notes of every existing slide, so a starting deck's
+    content can be read (and re-planned) in one pass. Stdlib zip read."""
+    import zipfile
+    path = m["template"]
+    if not m["existing_slides"]:
+        return ""
+    lines = ["# Starting deck content: %s" % os.path.basename(path), ""]
+    zf = zipfile.ZipFile(path)
+    for s in m["existing_slides"]:
+        part = s["part"]
+        root = ET.fromstring(zf.read(part))
+        lines.append("## Slide %d (layout=%s)"
+                     % (s["index"],
+                        os.path.basename(s["layout"][0])
+                        if s["layout"] else "?"))
+        for sp in root.iter(_q("p:sp")):
+            ph = sp.find(".//" + _q("p:ph"))
+            txt = _shape_text(sp).strip()
+            if txt:
+                lines.append("- %s: %s" % (
+                    (ph.get("type") if ph is not None else "text"), txt))
+        srels = _rels_of(zf, part)
+        notes = [t for _r, (ty, t) in sorted(srels.items(),
+                                             key=lambda kv: _rid_key(kv[0]))
+                 if ty == "notesSlide"]
+        if notes and notes[0] in zf.namelist():
+            nroot = ET.fromstring(zf.read(notes[0]))
+            ntxt = " ".join(_shape_text(sp)
+                            for sp in nroot.iter(_q("p:sp"))).strip()
+            if ntxt:
+                lines.append("- notes: %s" % ntxt[:1500])
+        lines.append("")
+    zf.close()
+    return "\n".join(lines) + "\n"
+
+
 def main(argv):
     tpl, out = None, None
     i = 1
@@ -324,6 +361,12 @@ def main(argv):
     md_path = os.path.splitext(out)[0] + ".md"
     with open(md_path, "w", encoding="utf-8") as fh:
         fh.write(md)
+    extra = deck_text_markdown(m)
+    if extra:
+        dpath = os.path.splitext(out)[0] + "_deck_text.md"
+        with open(dpath, "w", encoding="utf-8") as fh:
+            fh.write(extra)
+        md_path += " + " + dpath
     print(json.dumps({"layouts": len(m["layouts"]),
                       "existing_slides": len(m["existing_slides"]),
                       "slide_size_in": [m["slide_size"]["width_in"],
