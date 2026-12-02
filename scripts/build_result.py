@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Assemble /app/output/result.json and copy every artifact it cites.
+
+The result keeps the runtime contract: case_id, every original
+output_contract field (unknown fields become null AND an explicit
+uncertainty — never silently dropped), honest status, sources,
+per-slide evidence map, uncertainties, tool provenance and a change
+record with artifact hashes.
+
+Usage:
+    python build_result.py --case /input/case.json --work /app/work \
+        --outdir /app/output --deck /app/output/deck.pptx \
+        [--render /app/work/render/render_report.json]
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from common import read_json, write_json, now_iso  # noqa: E402
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _copy(src, outdir, sub=""):
+    if not src or not os.path.isfile(src):
+        return None
+    d = os.path.join(outdir, sub) if sub else outdir
+    os.makedirs(d, exist_ok=True)
+    dst = os.path.join(d, os.path.basename(src))
+    if os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copy2(src, dst)
+    return dst
+
+
+def _evidence_map(build_log, figure_map):
+    pages = []
+    fig_src = {f["fig_id"]: f for f in (figure_map or {}).get("figures", [])}
+    for s in (build_log or {}).get("slides", []):
+        evs = []
+        for e in s.get("evidence") or []:
+            item = dict(e)
+            fid = item.get("figure") or item.get("fig_id")
+            if fid and fid in fig_src:
+                f = fig_src[fid]
+                item.setdefault("page", f.get("page"))
+                item.setdefault("source", os.path.basename(
+                    (figure_map or {}).get("pdf", "")) or f.get("source"))
+                item.setdefault("caption", f.get("caption"))
+            evs.append(item)
+        pages.append({"slide": s.get("n"), "page_type": s.get("page_type"),
+                      "layout": s.get("layout"), "claim": s.get("claim"),
+                      "evidence": evs,
+                      "moved_to_notes":
+                          (s.get("report") or {}).get("moved_to_notes"),
+                      "warnings": (s.get("report") or {}).get("warnings")})
+    return {"mapping_rule": "every slide lists the source locations "
+            "(pdf page / block_id / figure id) its claims and figures "
+            "come from; empty evidence means a structural page (cover, "
+            "outline) with no factual claim",
+            "pages": pages}
+
+
+def main(argv):
+    case_p = work = outdir = deck = render_p = None
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--case" and i + 1 < len(argv):
+            case_p = argv[i + 1]; i += 1
+        elif a == "--work" and i + 1 < len(argv):
+            work = argv[i + 1]; i += 1
+        elif a == "--outdir" and i + 1 < len(argv):
+            outdir = argv[i + 1]; i += 1
+        elif a == "--deck" and i + 1 < len(argv):
+            deck = argv[i + 1]; i += 1
+        elif a == "--render" and i + 1 < len(argv):
+            render_p = argv[i + 1]; i += 1
+        i += 1
+    work = work or "/app/work"
+    outdir = outdir or "/app/output"
+    os.makedirs(outdir, exist_ok=True)
+
+    case = read_json(case_p) if case_p else None
+    profile = read_json(os.path.join(work, "case_profile.json"))
+    build_log = read_json(os.path.join(work, "build_log.json"))
+    verify = read_json(os.path.join(work, "verify_report.json"))
+    fmap = read_json(os.path.join(work, "figures", "figure_map.json")) or \
+        read_json(os.path.join(work, "figure_map.json"))
+    render = read_json(render_p) if render_p else read_json(
+        os.path.join(work, "render", "render_report.json"))
+
+    uncertainties, changes = [], []
+
+    # --- main artifact
+    deck_out = _copy(deck, outdir)
+    artifacts = []
+    if deck_out:
+        artifacts.append({"path": deck_out, "kind": "editable-pptx",
+                          "sha256": _sha256(deck_out)})
+    else:
+        uncertainties.append("deck.pptx was not produced (build stage "
+                             "failed or not run)")
+    # --- render artifacts
+    if render:
+        pdf_out = _copy(render.get("pdf"), outdir, "render")
+        if pdf_out:
+            artifacts.append({"path": pdf_out, "kind": "rendered-pdf",
+                              "sha256": _sha256(pdf_out)})
+        png_dir = render.get("png_dir")
+        if png_dir and os.path.isdir(png_dir):
+            dst_dir = os.path.join(outdir, "render", "png")
+            os.makedirs(dst_dir, exist_ok=True)
+            n = 0
+            for f in sorted(os.listdir(png_dir)):
+                if f.endswith(".png"):
+                    shutil.copy2(os.path.join(png_dir, f), dst_dir)
+                    n += 1
+            artifacts.append({"path": dst_dir, "kind": "rendered-png-pages",
+                              "pages": n})
+        if render.get("error"):
+            uncertainties.append("export: " + render["error"])
+        for fs in render.get("font_substitutions", []):
+            uncertainties.append("font: %s — %s" % (
+                fs.get("theme_font"), fs.get("status")))
+    else:
+        uncertainties.append("no render report; pptx<->PDF consistency "
+                             "not checked in this run")
+
+    # --- supporting records
+    ev_map = _evidence_map(build_log, fmap)
+    write_json(os.path.join(outdir, "evidence_map.json"), ev_map)
+    artifacts.append({"path": os.path.join(outdir, "evidence_map.json"),
+                      "kind": "evidence-mapping"})
+    for src, sub, kind in [
+            (os.path.join(work, "build_log.json"), "", "build-log"),
+            (os.path.join(work, "verify_report.json"), "", "verify-report"),
+            (os.path.join(work, "verify_report.md"), "", "verify-report-md"),
+            (os.path.join(work, "template_map.json"), "", "template-map"),
+            (os.path.join(work, "template_map.md"), "", "template-map-md"),
+            (os.path.join(work, "case_profile.json"), "", "case-profile"),
+            (os.path.join(work, "figures", "figure_map.json"),
+             "", "figure-map")]:
+        dst = _copy(src, outdir, sub)
+        if dst:
+            artifacts.append({"path": dst, "kind": kind})
+
+    # --- status
+    if not deck_out:
+        status = "failed"
+    else:
+        issues = []
+        if verify:
+            issues = [n for n, c in verify.get("checks", {}).items()
+                      if not c.get("pass")]
+        else:
+            uncertainties.append("no verify_report found; the deck was "
+                                 "not re-checked after building")
+        if issues or (render and render.get("error")) or not render \
+                or not verify:
+            status = "partial"
+            if issues:
+                uncertainties.append(
+                    "verify_deck reported open checks: %s; see "
+                    "verify_report.json" % ", ".join(issues))
+        else:
+            status = "complete"
+
+    changes.append({
+        "at": now_iso(),
+        "actor": "academic-ppt-template-fit skill",
+        "what": "built deck from template + slide plan; exported and "
+                "verified; assembled result.json",
+        "engine": (build_log or {}).get("engine"),
+        "verify_overall": (verify or {}).get("overall")})
+
+    sources = []
+    if profile:
+        for p in profile.get("papers", []):
+            sources.append({"path": p["rel"], "kind": "paper",
+                            "bytes": p["bytes"]})
+        if profile.get("template"):
+            sources.append({"path": profile["template"]["rel"],
+                            "kind": "template"})
+        if profile.get("starting_deck"):
+            sources.append({"path": profile["starting_deck"]["rel"],
+                            "kind": "starting-deck"})
+    tools = {}
+    if profile:
+        t = profile.get("tools", {})
+        tools = {"python": t.get("python"),
+                 "python_pptx": t.get("python_pptx"),
+                 "pymupdf": t.get("pymupdf"),
+                 "soffice": (t.get("soffice") or {}).get("path")
+                 if isinstance(t.get("soffice"), dict) else None,
+                 "build_engine": (build_log or {}).get("engine")}
+
+    case_id = (case or {}).get("case_id") or (case or {}).get("id")
+    if case_id is None and isinstance(case, dict):
+        for v in case.values():
+            if isinstance(v, dict) and (v.get("case_id") or v.get("id")):
+                case_id = v.get("case_id") or v.get("id")
+                break
+
+    result = {
+        "case_id": case_id,
+        "status": status,
+        "deck": deck_out,
+        "slide_count": len((build_log or {}).get("slides", [])),
+        "evidence_map": os.path.join(outdir, "evidence_map.json"),
+        "render": {"pdf": (render or {}).get("pdf"),
+                   "pdf_pages": (render or {}).get("pdf_pages"),
+                   "png_pages": (render or {}).get("png_pages"),
+                   "font_substitutions":
+                       (render or {}).get("font_substitutions")},
+        "verification": (verify or {}).get("overall"),
+        "sources": sources,
+        "tools": tools,
+        "uncertainties": uncertainties,
+        "change_log": changes,
+        "artifacts": artifacts,
+    }
+
+    # --- echo the original output_contract fields (may sit one level deep)
+    oc = (case or {}).get("output_contract")
+    if oc is None and isinstance(case, dict):
+        for v in case.values():
+            if isinstance(v, dict) and "output_contract" in v:
+                oc = v["output_contract"]
+                break
+    if isinstance(oc, dict):
+        for field in oc:
+            if field not in result:
+                result[field] = None
+                uncertainties.append(
+                    "output_contract field %r has no dedicated producer in "
+                    "this skill run; set to null" % field)
+    elif isinstance(oc, list):
+        result["output_contract_fields"] = oc
+
+    result["uncertainties"] = uncertainties
+    write_json(os.path.join(outdir, "result.json"), result)
+    print(json.dumps({"status": status, "case_id": result["case_id"],
+                      "deck": deck_out,
+                      "uncertainties": len(uncertainties),
+                      "result": os.path.join(outdir, "result.json")},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
