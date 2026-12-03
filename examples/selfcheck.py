@@ -21,6 +21,7 @@ binary artifacts (pdf/png/pptx) behind in the submission directory
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -193,6 +194,58 @@ def main():
           "STARTING-DECK-MARKER-9x7" in dtxt and
           "OLD-NOTES-MARKER-4f2" in dtxt, dtxt[:120])
 
+    # --- run_case orchestrator: paper-first end-to-end in one command
+    rc_work = os.path.join(WORK, "rc_work")
+    rc_out = os.path.join(WORK, "rc_output")
+    p = run("run_case.py", "--input", FIX, "--work", rc_work,
+            "--output", rc_out, "--max-slides", "8")
+    check("run_case paper-first", p.returncode == 0)
+    rc_res = os.path.join(rc_out, "result.json")
+    if os.path.isfile(rc_res):
+        rj = json.load(open(rc_res, encoding="utf-8"))
+        check("run_case result honest", rj.get("status") in
+              ("complete", "partial"), str(rj.get("status")))
+        check("run_case deck built", os.path.isfile(
+            os.path.join(rc_out, "deck.pptx")))
+        check("run_case 8 slides vs task", rj.get("slide_count") == 8,
+              str(rj.get("slide_count")))
+        ss = json.load(open(os.path.join(rc_work, "stage_status.json"),
+                            encoding="utf-8"))
+        n_ok = sum(1 for s in ss["stages"] if s.get("exit_code") == 0)
+        check("run_case stages all ok", n_ok == len(ss["stages"]),
+              "%d/%d" % (n_ok, len(ss["stages"])))
+
+    # --- run_case deck-first (edit/adapt: no paper, only template+deck)
+    deckonly = os.path.join(WORK, "deckonly_input")
+    os.makedirs(deckonly, exist_ok=True)
+    for f in ("template.pptx", "deck.pptx", "case.json", "task.md"):
+        shutil.copy2(os.path.join(FIX, f),
+                     os.path.join(deckonly, f))
+    os.rename(os.path.join(deckonly, "deck.pptx"),
+              os.path.join(deckonly, "old_deck.pptx"))
+    p = run("run_case.py", "--input", deckonly,
+            "--work", os.path.join(WORK, "rc_work2"),
+            "--output", os.path.join(WORK, "rc_output2"))
+    check("run_case deck-first", p.returncode == 0)
+    rj2p = os.path.join(WORK, "rc_output2", "result.json")
+    if os.path.isfile(rj2p):
+        rj2 = json.load(open(rj2p, encoding="utf-8"))
+        plan2 = json.load(open(os.path.join(WORK, "rc_work2",
+                                            "slide_plan.json"),
+                               encoding="utf-8"))
+        all_text = json.dumps(plan2, ensure_ascii=False)
+        check("deck-first migrated old content",
+              "STARTING-DECK-MARKER-9x7" in all_text,
+              all_text[:150])
+        check("deck-first no None-prefix text",
+              "None:" not in all_text)
+        ev_srcs = [e.get("source", "") for s in plan2["slides"]
+                   for b in s.get("bullets", [])
+                   for e in b.get("evidence", [])]
+        check("deck-first evidence cites old deck",
+              any("old_deck.pptx" in s for s in ev_srcs),
+              str(ev_srcs[:2]))
+
     p = run("extract_figures.py", paper, "--parsed", parsed,
             "--outdir", figdir)
     fmap = json.load(open(os.path.join(figdir, "figure_map.json"),
@@ -248,7 +301,8 @@ def main():
         run("verify_deck.py", "--deck", draft_deck, "--template", tpl,
             "--plan", draft_path, "--build",
             os.path.join(ddir, "build_log.json"), "--parsed", parsed,
-            "--out", vr)
+            "--out", vr, "--profile",
+            os.path.join(WORK, "case_profile.json"))
         if os.path.isfile(vr):
             rep = json.load(open(vr, encoding="utf-8"))
             c = rep["checks"]
@@ -287,9 +341,14 @@ def main():
         p = run("verify_deck.py", "--deck", deck, "--template", tpl,
                 "--plan", plan_path, "--build",
                 os.path.join(wdir, "build_log.json"),
-                "--parsed", parsed, "--out", vr)
+                "--parsed", parsed, "--out", vr, "--profile",
+                os.path.join(WORK, "case_profile.json"))
         rep = json.load(open(vr, encoding="utf-8"))
         c = rep["checks"]
+        check("slide count vs task [%s]" % engine,
+              c["slide_count_matches_task"]["pass"],
+              json.dumps(c["slide_count_matches_task"]["detail"],
+                         ensure_ascii=False)[:200])
         check("inheritance chain [%s]" % engine,
               c["inheritance_chain"]["pass"])
         check("theme fidelity [%s]" % engine, c["theme_fidelity"]["pass"])
