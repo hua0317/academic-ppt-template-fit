@@ -28,12 +28,12 @@ scripts/
   build_deck.py           # 组装 draw list：版式解析、几何计算、溢出处理、调度引擎
   pptx_std.py             # 无 python-pptx 时的 stdlib 兜底写入引擎
   export_render.py        # soffice 导出 PDF、pdftoppm 逐页 PNG、字体替换清单
-  verify_deck.py          # 14 项只读校验（继承链/主题保真/溢出/画布越界/页数对照/
+  verify_deck.py          # 16 项只读校验（继承链/主题保真/溢出/画布越界/页数对照/alt/新鲜度/
                           #   图号/数字溯源…）
   build_result.py         # 装配 /app/output/result.json 并复制全部证据件
 examples/
   make_fixture.py         # 生成合成模板+合成论文+旧 deck 夹具（示意，非正式案例）
-  selfcheck.py            # 端到端自测：双引擎 58 项断言（产物写临时目录）
+  selfcheck.py            # 端到端自测：双引擎 62 项断言（产物写临时目录）
   minimal_example.md      # 最小调用示例（示意输出，非正式案例结果）
 ```
 
@@ -76,8 +76,13 @@ deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
 修订 `/app/work/slide_plan.json` 后按 SKILL.md Step 1 的四条命令重建
 （build_deck → export_render → verify_deck → build_result）；各阶段
 也可脱离编排器单独调用，参数见 `scripts/*.py --help` 与
-`docs/plan_schema.md`。
-```
+`docs/plan_schema.md`。deck 改动的每一轮修订都要重跑这四条命令——
+verify 的 report_freshness 检查会拒绝旧报告冒充新 PASS。
+
+`/app/output` 交付件：`deck.pptx`、`result.json`、`evidence_map.json`、
+`ghost_deck.md`（标题主张链：只读该文件即可复核论文主线是否讲通，
+也是修订时"行动标题"的工作对象）、复制的 verify/build/template/figure
+各记录与导出渲染件（环境具备时）。
 
 ## 关键方法
 
@@ -134,14 +139,14 @@ deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 60 项断言覆盖双引擎与 run_case
+   `python examples/selfcheck.py` —— 62 项断言覆盖双引擎与 run_case
    编排器；所有产物写入系统临时目录（首行打印路径），不会在技能包
    内留下任何二进制文件（平台预检拒收 .pdf/.pptx 等类型，历史上曾
    有提交因 selfcheck 残留被整包拒收）。断言覆盖：继承链、主题保真、
    图件嵌入与宽高比、备注覆盖、溢出移备注、字号阶梯下限、数字溯源、
    页数对照任务要求、result.json 契约、run_case paper-first/deck-first
    两种模式的端到端产出与证据来源。
-2. 打开 `verify_report.md`：确认 14 项检查无 FAIL；有 FAIL 先修 plan
+2. 打开 `verify_report.md`：确认 16 项检查无 FAIL；有 FAIL 先修 plan
    再重建。
 3. 抽 1 页含图页：对照 `render/png/slide-N.png` 与论文原图，确认图号、
    题注、坐标轴文字可读。
@@ -206,11 +211,28 @@ deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
   溢出估算，无重叠风险；claim 与首要点同句时自动去重），SKILL.md
   修订指引补入"行动标题 + ghost-deck test"方法；selfcheck 由 58 项
   增至 60 项（新增"claim 渲染且仅出现一次"双引擎断言）。
+- **v1.4 后学习公开作品 → v1.5**：找到同一周赛的公开高分作品
+  （TianWenzzzh/yanban-aip bohr-week4，search 赛道旗舰 attempt 107957
+  = 74/100，SKILL.md 与设计笔记全部公开）与同领域成熟 Skill
+  （GYSoaring/academic-ppt-skill），提炼三条可移植做法并落地：
+  ① 嵌入图片写语义 alt（题注原文进 cNvPr@descr，双引擎均支持），
+  verify 新增 figure_alt_text 检查；② 报告新鲜度门禁（build/render
+  报告旧于 deck 即 FAIL，杜绝"旧 PASS 冒充新结果"），verify 新增
+  report_freshness；③ ghost_deck.md 标题主张链随交付导出（五分钟
+  读完即可复核论证主线，正是该 74 分作品"证据先行、可独立复算"
+  方法论在本题的对应物）。SKILL.md 补"修订纪律"（一轮只修一类
+  问题、deck 改动必须重跑四连、两次修不好就拆页不降字号、两轮
+  PASS 即停手）；verify 检查由 14 项增至 16 项；selfcheck 由 60 项
+  增至 62 项。
 
 ## 维护
 
-版本 1.4（2026-12）。更新记录：
+版本 1.5（2026-12）。更新记录：
 
+- 2026-12-03：v1.5。学习同一周赛公开高分作品（74/100）与成熟同类
+  Skill：图片语义 alt + figure_alt_text 检查、report_freshness 报告
+  新鲜度门禁、ghost_deck.md 主张链随交付导出；SKILL.md 补修订纪律；
+  verify 16 项、selfcheck 62 项。
 - 2026-12-03：v1.4。claim 渲染为正文加粗首段（页级主张可见）+
   首要点去重；SKILL.md 补行动标题/ghost-deck test 指引；
   common.py 改 utf-8-sig 容错 BOM；selfcheck 增至 60 项。
