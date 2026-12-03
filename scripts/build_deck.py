@@ -277,10 +277,27 @@ def build_draw_list(plan, tmap, fmap, log):
                 h = min(area[3], max_h)
                 fig_rect = (area[0], area[1], area[2], h - cap_band)
 
-        # --- body text with the size ladder
+        # --- body text with the size ladder; the page claim leads the
+        # body as a bold first paragraph (action-title practice: the
+        # one-sentence conclusion must be VISIBLE on the page, not only
+        # logged in the plan). It participates in the same fit
+        # estimation, so it can never overlap anything.
+        claim = (spec.get("claim") or "").strip()
+        show_claim = claim and spec.get("page_type") not in \
+            ("cover", "outline")
+        if show_claim:
+            claim = (claim[:120] + "…") if len(claim) > 120 else claim
         if bullets and body_rect:
-            paras = [{"text": b.get("text", ""),
-                      "level": int(b.get("level", 1))} for b in bullets]
+            paras = []
+            if show_claim:
+                paras.append({"text": claim, "level": 1, "bold": True})
+                # drafts set claim = first bullet (truncated): skip the
+                # bullet it duplicates instead of showing it twice
+                if bullets and (bullets[0].get("text", "")[:40]
+                                == claim[:40]):
+                    bullets = bullets[1:]
+            paras += [{"text": b.get("text", ""),
+                       "level": int(b.get("level", 1))} for b in bullets]
             box_w_pt = (body_rect[2] - int(0.25 * EMU_IN)) / EMU_PT
             box_h_pt = (body_rect[3] - int(0.15 * EMU_IN)) / EMU_PT
             size, r = fit_util.choose_size(
