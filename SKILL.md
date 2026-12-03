@@ -56,7 +56,17 @@ python $SK/scripts/run_case.py --input /input --work /app/work \
 verify → one mechanical auto-fix pass → result, and writes
 `/app/work/stage_status.json` (per-stage exit codes, seconds, tails).
 It never raises: failed stages are recorded and later stages run on what
-exists; `result.json` is written even when the deck failed.
+exists; `result.json` is written even when the deck failed. **Read its
+stdout to the end: the `next_actions` field is your prioritized Phase-B
+fix queue** (translate, rewrite label titles, fix figure references),
+each item mapped to the verify check that will flip to PASS.
+
+The 18-check verifier includes two content gates that make an unrefined
+draft IMPOSSIBLE to mistake for a finished deck:
+`language_matches_task` (the delivered text must actually be in the
+language task.md fixes) and `action_titles` (content-page titles must
+be conclusion sentences, not topic labels). A mechanical draft fails
+both on purpose — they flip to PASS only after real Phase B work.
 
 **Content source is decided by the task, not by file names:**
 - paper PDF(s), no edit instruction → **paper-first**: every bullet is
