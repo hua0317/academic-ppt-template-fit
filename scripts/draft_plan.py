@@ -43,6 +43,15 @@ LIMIT_TITLE = re.compile(r"limitation|discussion|future\s+work|"
 LIMIT_PAT = re.compile(r"limitation|however|fails?\s+to|cannot|"
                        r"does\s+not|in\s+future|future\s+work|remains?|"
                        r"局限|不足|然而|未来|仍", re.I)
+# reference entries are sometimes mis-detected as bold "headings":
+# "L. Giles, K. D. Bollacker, and S. Lawrence. 1998." / "[12] Smith ..."
+REF_ENTRY = re.compile(
+    r"^\[\d+\]"                              # [12] ...
+    r"|^[A-Z]\.(\s*[A-Z]\.)*\s*[A-Z][a-z]+,"  # L. Giles, / K. D. Bollacker,
+    r"|,\s*and\s+[A-Z]\."                    # ..., and S. Lawrence
+    r"|\bet al\.?"                           # ... et al.
+    r"|,.*,.*\b(19|20)\d{2}[a-z]?\.\s*$",    # authors..., .... 1998.
+    re.I)
 
 
 def load_blocks(parsed_dir):
@@ -106,6 +115,11 @@ def section_body_blocks(blocks, headings):
             title = h.get("title") or h.get("text_verbatim", "")
             if re.match(r"^(abstract|references?|acknowledg)\b",
                         title, re.I):
+                cur = None
+                continue
+            if REF_ENTRY.search(title.strip()):
+                # a reference entry mis-detected as a heading: it belongs
+                # to the bibliography, not to the storyline
                 cur = None
                 continue
             cur = {"title": title, "level": h.get("level", 1),
@@ -178,10 +192,39 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
         slides.append(spec)
         n += 1
 
+    def _key_numbers(bullets, cap=2):
+        """Up to `cap` numeric tokens from the bullets, for notes that
+        anchor the spoken script to the page's own evidence."""
+        toks = []
+        for b in bullets:
+            for t in re.findall(r"\d+(?:\.\d+)?%?", b.get("text", "")):
+                if t not in toks:
+                    toks.append(t)
+        return toks[:cap]
+
+    def notes_for(page_kind, title, bullets, extra=""):
+        """Mechanical but information-bearing speaker script: what to
+        say first, which numbers to stress, how to leave the page."""
+        # cover/outline numbers come from section titles (section
+        # numbers, years) — no speaking value, skip them
+        nums = [] if page_kind in ("cover", "outline") \
+            else _key_numbers(bullets)
+        parts = {"cover": "开场一句：本文解决什么问题、为什么重要。",
+                 "outline": "预告讲述顺序；说明每部分大约用时。",
+                 "section": "先给本页结论，再按要点展开证据。",
+                 "content": "先给本页结论，再按要点展开证据。",
+                 "figure": "先指图：坐标轴/图例/关键读数，再落到本页结论。",
+                 "conclusion": "回收主线：贡献—证据—适用边界。",
+                 "qa": "被追问时先回翻证据页，再回答。"}[page_kind]
+        lead = "本页主张：%s。" % title
+        stress = ("必讲数字：%s。" % "、".join(nums)) if nums else ""
+        return " ".join(p for p in [parts, lead, stress, extra] if p)
+
     add({"layout": pick_layout(tmap, "cover"), "page_type": "cover",
          "title": paper_title,
          "subtitle": ("%s · 自动起草，请补充会议/日期" % authors).strip(" ·"),
-         "notes": "开场：一句话说明本文研究问题（见第2页提纲）。"})
+         "notes": notes_for("cover", paper_title[:40], [],
+                            "30 秒内进入提纲页。")})
 
     outline_b = [{"text": s["title"], "level": 1,
                   "evidence": [{"page": s["page"],
@@ -190,9 +233,10 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
     add({"layout": pick_layout(tmap, "content"), "page_type": "outline",
          "title": "汇报提纲 Outline", "bullets": outline_b,
          "claim": "按 问题—方法—结果—结论 的主线组织",
-         "notes": "预告讲述顺序与每部分时长。"})
+         "notes": notes_for("outline", "汇报提纲", outline_b)})
 
     fig_used = set()
+    attached = []  # (spec, figure) for possible later detachment
     for si, s in enumerate(sections):
         b = []
         for blk in s["blocks"][:3]:
@@ -204,9 +248,7 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
                 "page_type": "section" if si == 0 else "content",
                 "title": s["title"], "claim": b[0]["text"][:80],
                 "bullets": b,
-                "notes": "本页要点逐字摘自论文第 %s 页 %s 等区块；"
-                         "讲解时按原文顺序展开，并准备 1 个追问点。"
-                         % (s["page"], s["block_id"])}
+                "notes": ""}  # filled after figure attachment
         # attach one figure near this section when available
         for f in figs:
             if f["fig_id"] in fig_used:
@@ -219,25 +261,60 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
                 fig_used.add(f["fig_id"])
                 spec["layout"] = pick_layout(tmap, "figure")
                 spec["page_type"] = "figure"
+                attached.append((spec, f))
                 break
+        spec["notes"] = notes_for(
+            spec["page_type"] if spec["page_type"] == "figure"
+            else "content", spec["title"], b,
+            "要点出自论文第 %s 页。" % s["page"])
         add(spec)
 
-    # figures not claimed by any section get their own page(s)
-    for f in figs:
-        if f["fig_id"] in fig_used or (n_target and n >= n_target - 1):
-            continue
+    # page-count shortfall vs the fixed target: detach attached figures
+    # into standalone figure pages (content is preserved — the section
+    # keeps its text, the figure gets its own page right after)
+    while n_target and n < n_target - 1 and attached:
+        spec, f = attached.pop()
+        spec.pop("figure", None)
+        spec["layout"] = pick_layout(tmap, "content")
+        spec["page_type"] = "content"
+        spec["notes"] = notes_for("content", spec["title"],
+                                  spec["bullets"],
+                                  "要点出自论文页码见证据。")
+        f_bul = [{"text": "见论文第 %s 页 %s"
+                  % (f.get("page"), f["label"]), "level": 1,
+                  "evidence": [{"page": f.get("page"),
+                                "quote": (f.get("caption")
+                                          or "")[:60]}]}]
         add({"layout": pick_layout(tmap, "figure"), "page_type": "figure",
              "title": "图表：%s" % f["label"],
              "claim": (f.get("caption") or "")[:80],
              "figure": {"fig_id": f["fig_id"], "image": f["image"],
                         "label": f["label"],
                         "caption": (f.get("caption") or "")[:160]},
-             "bullets": [{"text": "见论文第 %s 页 %s"
-                          % (f.get("page"), f["label"]), "level": 1,
-                          "evidence": [{"page": f.get("page"),
-                                         "quote": (f.get("caption")
-                                                   or "")[:60]}]}],
-             "notes": "指图讲解：坐标轴、曲线含义、关键读数。"})
+             "bullets": f_bul,
+             "notes": notes_for("figure", f["label"], f_bul,
+                                "题注：%s" % (f.get("caption")
+                                             or "")[:80])})
+
+    # figures not claimed by any section get their own page(s)
+    for f in figs:
+        if f["fig_id"] in fig_used or (n_target and n >= n_target - 1):
+            continue
+        f_bul = [{"text": "见论文第 %s 页 %s"
+                  % (f.get("page"), f["label"]), "level": 1,
+                  "evidence": [{"page": f.get("page"),
+                                "quote": (f.get("caption")
+                                          or "")[:60]}]}]
+        add({"layout": pick_layout(tmap, "figure"), "page_type": "figure",
+             "title": "图表：%s" % f["label"],
+             "claim": (f.get("caption") or "")[:80],
+             "figure": {"fig_id": f["fig_id"], "image": f["image"],
+                        "label": f["label"],
+                        "caption": (f.get("caption") or "")[:160]},
+             "bullets": f_bul,
+             "notes": notes_for("figure", f["label"], f_bul,
+                                "题注：%s" % (f.get("caption")
+                                             or "")[:80])})
         fig_used.add(f["fig_id"])
 
     # --- conclusion page: verbatim sentences from conclusion-titled
@@ -268,7 +345,7 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
     add({"layout": pick_layout(tmap, "content"), "page_type": "conclusion",
          "title": "结论与局限 Conclusion", "claim": concl_claim,
          "bullets": concl_b,
-         "notes": "总结贡献、证据强度与适用边界。"})
+         "notes": notes_for("conclusion", "结论与局限", concl_b)})
 
     # --- QA page: mechanically drafted from limitation-marker sentences
     # found across the whole paper (verbatim, with evidence), topped up
@@ -312,7 +389,8 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
                          "局限与未来工作）", "level": 1}]
     add({"layout": pick_layout(tmap, "content"), "page_type": "qa",
          "title": "问答准备 Q&A", "bullets": qa_b,
-         "notes": "每个追问点对应一条论文原句，讲解前可回翻到对应页。"})
+         "notes": notes_for("qa", "问答准备", qa_b,
+                            "每个追问点对应论文原句，回翻页码见证据。")})
 
     plan = {"case_id": (profile or {}).get("case_id"),
             "language": "请依据 task.md 设置；正文要点目前为原文逐字",
@@ -335,8 +413,93 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
     return plan
 
 
+def draft_from_deck(deck_text_path, tmap, profile, max_slides):
+    """Draft a plan whose content source is the STARTING DECK itself
+    (edit/adapt jobs: 把旧稿迁移到新模板并美化). Each existing slide
+    becomes one planned slide; evidence points at the old deck's slide
+    numbers so the result is still auditable."""
+    raw = open(deck_text_path, encoding="utf-8").read()
+    deck_name = "?"
+    m = re.search(r"^# Starting deck content:\s*(\S+)", raw, re.M)
+    if m:
+        deck_name = m.group(1)
+    slides_src = []
+    for m in re.finditer(
+            r"^## Slide (\d+) \(layout=(\S+)\)\n(.*?)(?=^## Slide |\Z)",
+            raw, re.M | re.S):
+        n_old, _lay, body = int(m.group(1)), m.group(2), m.group(3)
+        texts, notes = [], ""
+        for ln in body.splitlines():
+            ln = ln.strip()
+            if ln.startswith("- notes:"):
+                notes = ln[len("- notes:"):].strip()
+            elif ln.startswith("- "):
+                txt = ln[2:].strip()
+                # "body: 旧稿要点" -> keep the payload after the ph type
+                txt = re.sub(r"^(title|body|ctrTitle|subTitle|text|"
+                             r"content|obj|pic|dt|ftr|sldNum|None)"
+                             r"\s*[:：]\s*", "", txt, flags=re.I)
+                if txt:
+                    texts.append(txt)
+        slides_src.append({"n_old": n_old, "texts": texts,
+                           "notes": notes})
+    hints = ((profile or {}).get("constraints_hints") or {})
+    n_target = max_slides or hints.get("slide_count_hint", {}).get("value")
+
+    slides, n = [], 1
+
+    def ev(quote, old_n):
+        return [{"page": old_n, "quote": quote[:60],
+                 "source": "starting deck %s slide %d" % (deck_name,
+                                                          old_n)}]
+
+    for s in slides_src:
+        if n_target and n > int(n_target):
+            break
+        texts = s["texts"]
+        title = texts[0][:80] if texts else "（空页，请从旧稿补齐）"
+        rest = texts[1:] if len(texts) > 1 else []
+        is_cover = (s["n_old"] == 1)
+        spec = {"layout": pick_layout(tmap,
+                                      "cover" if is_cover else "content"),
+                "page_type": "cover" if is_cover else "content",
+                "title": title,
+                "claim": rest[0][:80] if rest else title,
+                "bullets": [{"text": t[:MAX_BULLET_CHARS] +
+                             ("…" if len(t) > MAX_BULLET_CHARS else ""),
+                             "level": 1,
+                             "evidence": ev(t, s["n_old"])}
+                            for t in rest[:MAX_BULLETS]],
+                "notes": s["notes"] or
+                         "本页内容迁移自旧稿第 %d 页；请核对与新模板的"
+                         "适配效果。" % s["n_old"]}
+        spec["n"] = n
+        slides.append(spec)
+        n += 1
+    plan = {"case_id": (profile or {}).get("case_id"),
+            "language": "请依据 task.md 设置；正文要点来自旧稿原文",
+            "audience": (hints.get("audience_hints") or ["待定"])[0],
+            "duration_minutes": (hints.get("duration_minutes_hint") or {})
+                                .get("value"),
+            "replace_existing": True, "add_page_numbers": True,
+            "slides": slides,
+            "_draft_note": "mechanical draft from the STARTING DECK "
+                           "(edit/adapt mode): every bullet is the old "
+                           "deck's own text with its slide number as "
+                           "evidence; the agent must re-structure, "
+                           "shorten and re-title as the task requires, "
+                           "then build. If the case also supplies a "
+                           "paper, prefer the paper-first mode."}
+    if n_target and len(slides) != int(n_target):
+        plan["_slide_count_note"] = (
+            "draft has %d slides but the case fixes %d: split/merge old "
+            "pages so the final count matches exactly"
+            % (len(slides), int(n_target)))
+    return plan
+
+
 def main(argv):
-    parsed = figs = map_path = prof_path = out = None
+    parsed = figs = map_path = prof_path = out = from_deck = None
     max_slides = None
     i = 1
     while i < len(argv):
@@ -353,13 +516,20 @@ def main(argv):
             out = argv[i + 1]; i += 1
         elif a == "--max-slides" and i + 1 < len(argv):
             max_slides = int(argv[i + 1]); i += 1
+        elif a == "--from-deck" and i + 1 < len(argv):
+            from_deck = argv[i + 1]; i += 1
         i += 1
-    if not (parsed and map_path and out):
-        eprint("usage: draft_plan.py --parsed DIR --map TMAP --out FILE "
-               "[--figures FMAP] [--profile PJSON] [--max-slides N]")
+    if not ((parsed or from_deck) and map_path and out):
+        eprint("usage: draft_plan.py (--parsed DIR | --from-deck MD) "
+               "--map TMAP --out FILE [--figures FMAP] [--profile PJSON] "
+               "[--max-slides N]")
         return 2
-    plan = draft(parsed, read_json(figs, default={"figures": []}),
-                 read_json(map_path), read_json(prof_path), max_slides)
+    if from_deck:
+        plan = draft_from_deck(from_deck, read_json(map_path),
+                               read_json(prof_path), max_slides)
+    else:
+        plan = draft(parsed, read_json(figs, default={"figures": []}),
+                     read_json(map_path), read_json(prof_path), max_slides)
     write_json(out, plan)
     n_todo = sum(1 for s in plan["slides"]
                  for b in s.get("bullets", [])
