@@ -143,7 +143,10 @@ def main(argv):
     else:
         uncertainties.append("deck.pptx was not produced (build stage "
                              "failed or not run)")
-    # --- render artifacts
+    # --- render artifacts (contract paths must point at the DELIVERED
+    # copies under /app/output, not at the intermediate work directory)
+    pdf_out = None
+    png_out = None
     if render:
         pdf_out = _copy(render.get("pdf"), outdir, "render")
         if pdf_out:
@@ -158,6 +161,7 @@ def main(argv):
                 if f.endswith(".png"):
                     shutil.copy2(os.path.join(png_dir, f), dst_dir)
                     n += 1
+            png_out = dst_dir
             artifacts.append({"path": dst_dir, "kind": "rendered-png-pages",
                               "pages": n})
         if render.get("error"):
@@ -210,6 +214,17 @@ def main(argv):
         if verify:
             issues = [n for n, c in verify.get("checks", {}).items()
                       if not c.get("pass")]
+            # a verify report older than the deck describes a DIFFERENT
+            # artifact; never deliver on stale evidence
+            vp = os.path.join(work, "verify_report.json")
+            try:
+                if os.path.getmtime(vp) < os.path.getmtime(deck_out) - 2:
+                    issues.append("stale_verify_report")
+                    uncertainties.append(
+                        "verify_report.json predates the delivered deck; "
+                        "re-run verify_deck.py after the last build")
+            except OSError:
+                pass
         else:
             uncertainties.append("no verify_report found; the deck was "
                                  "not re-checked after building")
@@ -230,6 +245,20 @@ def main(argv):
                 "verified; assembled result.json",
         "engine": (build_log or {}).get("engine"),
         "verify_overall": (verify or {}).get("overall")})
+    # efficiency/reproducibility evidence: per-stage exit codes and
+    # seconds from the orchestrator, plus what the auto-fix pass changed
+    stages = read_json(os.path.join(work, "stage_status.json"))
+    if stages:
+        sts = stages.get("stages", [])
+        changes.append({
+            "at": now_iso(), "actor": "run_case.py",
+            "what": "pipeline: %d/%d stages exit 0, %.1f s total"
+                    % (sum(1 for s in sts if s.get("exit_code") == 0),
+                       len(sts),
+                       sum(s.get("seconds") or 0 for s in sts)),
+            "stages": [{"stage": s.get("stage"),
+                        "exit_code": s.get("exit_code"),
+                        "seconds": s.get("seconds")} for s in sts]})
 
     sources = []
     if profile:
@@ -239,6 +268,11 @@ def main(argv):
         if profile.get("template"):
             sources.append({"path": profile["template"]["rel"],
                             "kind": "template"})
+        else:
+            uncertainties.append(
+                "no template was supplied in the input; the deck was "
+                "built on a generated default template (declared "
+                "fallback, not the organiser's design)")
         if profile.get("starting_deck"):
             sources.append({"path": profile["starting_deck"]["rel"],
                             "kind": "starting-deck"})
@@ -265,8 +299,9 @@ def main(argv):
         "deck": deck_out,
         "slide_count": len((build_log or {}).get("slides", [])),
         "evidence_map": os.path.join(outdir, "evidence_map.json"),
-        "render": {"pdf": (render or {}).get("pdf"),
+        "render": {"pdf": pdf_out,
                    "pdf_pages": (render or {}).get("pdf_pages"),
+                   "png_dir": png_out,
                    "png_pages": (render or {}).get("png_pages"),
                    "font_substitutions":
                        (render or {}).get("font_substitutions")},
@@ -289,12 +324,25 @@ def main(argv):
 
     def _contract_value(field):
         f = field.lower()
-        if re.search(r"pptx|deck|presentation|演示|幻灯", f):
-            return deck_out
-        if re.search(r"pdf|render|preview|导出|渲染", f):
-            return (render or {}).get("pdf")
+        # specific semantic fields first; generic nouns last. Order
+        # matters: "change_records" must not be swallowed by "record",
+        # and "render_pdf" must not be swallowed by "deck".
+        if re.search(r"uncertaint|不确定", f):
+            return uncertainties
+        if re.search(r"change|修改记录|变更", f):
+            return changes
+        if re.search(r"^sources?$|来源|source_files|输入", f):
+            return sources
+        if re.search(r"slide_?count|page_?count|页数", f):
+            return result["slide_count"]
+        if re.search(r"ghost|spine|主线|argument", f):
+            return os.path.join(outdir, "ghost_deck.md") if ghost else None
         if re.search(r"evidence|map|溯源|证据|映射", f):
             return result["evidence_map"]
+        if re.search(r"pdf|render|preview|导出|渲染|png", f):
+            return pdf_out or (render or {}).get("pdf")
+        if re.search(r"pptx|deck|presentation|演示|幻灯", f):
+            return deck_out
         if re.search(r"note|讲稿|备注|讲者", f):
             return "speaker notes embedded in deck.pptx (per slide)"
         if re.search(r"status|状态", f):
@@ -305,6 +353,8 @@ def main(argv):
         if re.search(r"log|record|版本|记录", f):
             return os.path.join(outdir, "build_log.json") \
                 if build_log else None
+        if re.search(r"artifact|产物|deliverable", f):
+            return artifacts
         return None
 
     if isinstance(oc, dict):
