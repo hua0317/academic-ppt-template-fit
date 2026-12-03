@@ -324,8 +324,9 @@ def deck_text_markdown(m):
             ph = sp.find(".//" + _q("p:ph"))
             txt = _shape_text(sp).strip()
             if txt:
-                lines.append("- %s: %s" % (
-                    (ph.get("type") if ph is not None else "text"), txt))
+                ph_type = (ph.get("type") if ph is not None else None) \
+                    or "body"
+                lines.append("- %s: %s" % (ph_type, txt))
         srels = _rels_of(zf, part)
         notes = [t for _r, (ty, t) in sorted(srels.items(),
                                              key=lambda kv: _rid_key(kv[0]))
