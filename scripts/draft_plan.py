@@ -29,6 +29,20 @@ from common import eprint, read_json, write_json  # noqa: E402
 MAX_BULLETS = 5
 MAX_BULLET_CHARS = 150
 SENT_SPLIT = re.compile(r"(?<=[.!?。；;])\s+")
+# conclusion-like sections feed the conclusion page instead of getting
+# their own content page
+CONCL_PAT = re.compile(r"conclusion|discussion|limitation|future\s+work|"
+                       r"结论|讨论|局限|展望", re.I)
+# role split inside conclusion-like sections: conclusion-titled sections
+# feed the conclusion page, limitation/discussion-titled ones feed the
+# Q&A page (they are distinct corpora and must not compete)
+CONCL_TITLE = re.compile(r"conclusion|concluding|总结|结论", re.I)
+LIMIT_TITLE = re.compile(r"limitation|discussion|future\s+work|"
+                         r"局限|讨论|展望", re.I)
+# limitation/discussion markers for mechanically drafted Q&A questions
+LIMIT_PAT = re.compile(r"limitation|however|fails?\s+to|cannot|"
+                       r"does\s+not|in\s+future|future\s+work|remains?|"
+                       r"局限|不足|然而|未来|仍", re.I)
 
 
 def load_blocks(parsed_dir):
@@ -138,6 +152,10 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
                         and not re.search(r"university|institut|学院",
                                           t["text_verbatim"], re.I))
     sections = section_body_blocks(blocks, st.get("headings") or [])
+    # split conclusion-like sections out: they feed the conclusion/QA
+    # pages with verbatim sentences instead of getting a content page
+    concl_secs = [s for s in sections if CONCL_PAT.search(s["title"])]
+    sections = [s for s in sections if not CONCL_PAT.search(s["title"])]
     figs = [f for f in (fig_map or {}).get("figures", [])
             if f.get("label") and f.get("confidence") != "low"]
 
@@ -222,18 +240,79 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
              "notes": "指图讲解：坐标轴、曲线含义、关键读数。"})
         fig_used.add(f["fig_id"])
 
+    # --- conclusion page: verbatim sentences from conclusion-titled
+    # sections; limitation/discussion sections are reserved for the Q&A
+    # page so the two pages never compete for the same sentences
+    concl_title_secs = [s for s in concl_secs
+                        if CONCL_TITLE.search(s["title"])]
+    limit_title_secs = [s for s in concl_secs
+                        if not CONCL_TITLE.search(s["title"])
+                        and LIMIT_TITLE.search(s["title"])]
+    concl_b = []
+    for s in concl_title_secs:
+        for blk in s["blocks"][:2]:
+            concl_b += bullets_from_block(blk, cap=2)
+    concl_b = concl_b[:MAX_BULLETS]
+    if not concl_b:
+        # no conclusion-titled section: borrow from the limitation pool
+        for s in limit_title_secs:
+            for blk in s["blocks"][:1]:
+                concl_b += bullets_from_block(blk, cap=2)
+        concl_b = concl_b[:3]
+    if not concl_b:
+        concl_b = [{"text": "TODO: 摘录论文结论/limitation 段原句",
+                    "level": 1}]
+        concl_claim = "（请从论文结论段核实后填写）"
+    else:
+        concl_claim = concl_b[0]["text"][:80]
     add({"layout": pick_layout(tmap, "content"), "page_type": "conclusion",
-         "title": "结论与局限 Conclusion",
-         "claim": "（请从论文结论段核实后填写）",
-         "bullets": [{"text": "TODO: 摘录论文结论/limitation 段原句",
-                      "level": 1}],
+         "title": "结论与局限 Conclusion", "claim": concl_claim,
+         "bullets": concl_b,
          "notes": "总结贡献、证据强度与适用边界。"})
+
+    # --- QA page: mechanically drafted from limitation-marker sentences
+    # found across the whole paper (verbatim, with evidence), topped up
+    # with generic probes only if fewer than 3 were found
+    qa_b = []
+    # never probe a sentence already used as a conclusion bullet: probing
+    # points must be distinct content (limitations, caveats, open issues)
+    seen_q = {b["text"][:40] for b in concl_b if b.get("text")}
+    # limitation/discussion-titled sections first: every sentence there
+    # is a probing point; then marker sentences anywhere else; never a
+    # sentence already used on the conclusion page
+    cand = []
+    for s in limit_title_secs:
+        for blk in s["blocks"]:
+            for sent in sentences(blk.get("text", "")):
+                if len(sent) >= 20:
+                    cand.append((0 if LIMIT_PAT.search(sent) else 1,
+                                 sent, blk))
+    for s in concl_title_secs + sections:
+        for blk in s["blocks"]:
+            for sent in sentences(blk.get("text", "")):
+                if len(sent) >= 20 and LIMIT_PAT.search(sent):
+                    cand.append((2, sent, blk))
+    for _rank, sent, blk in sorted(cand, key=lambda t: t[0]):
+        if len(qa_b) >= 4:
+            break
+        key = sent[:40]
+        if key in seen_q:
+            continue
+        seen_q.add(key)
+        qa_b.append({"text": sent[:MAX_BULLET_CHARS] +
+                     ("…" if len(sent) > MAX_BULLET_CHARS else ""),
+                     "level": 1,
+                     "evidence": [{"page": blk.get("page"),
+                                   "block_id": blk.get("block_id"),
+                                   "quote": sent[:60]}]})
+    if not qa_b:
+        # only a paper with truly no limitation/discussion content lands
+        # here; keep the marker so the agent fills it from the text
+        qa_b = [{"text": "TODO: 补充追问点（方法有效性/数据复现/"
+                         "局限与未来工作）", "level": 1}]
     add({"layout": pick_layout(tmap, "content"), "page_type": "qa",
-         "title": "问答准备 Q&A", "bullets": [
-             {"text": "TODO: 方法有效性追问（对照实验/基线）", "level": 1},
-             {"text": "TODO: 数据与复现追问", "level": 1},
-             {"text": "TODO: 局限与未来工作追问", "level": 1}],
-         "notes": "每类追问预留可回翻的页码。"})
+         "title": "问答准备 Q&A", "bullets": qa_b,
+         "notes": "每个追问点对应一条论文原句，讲解前可回翻到对应页。"})
 
     plan = {"case_id": (profile or {}).get("case_id"),
             "language": "请依据 task.md 设置；正文要点目前为原文逐字",
