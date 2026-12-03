@@ -3,8 +3,8 @@ name: academic-ppt-template-fit
 description: >-
   Build an editable academic slide deck that genuinely applies a given
   .pptx/.potx template (real master/layout/placeholder inheritance), from
-  a paper PDF or research material, with per-slide evidence mapping back
-  to source pages/figures, speaker notes, deterministic layout rules
+  paper PDFs or an existing deck, with per-slide evidence mapping back to
+  source pages/figures, speaker notes, deterministic layout rules
   (font-size ladder, overflow-to-notes, aspect-preserving figure fit) and
   exported PDF/PNG render verification. Use whenever a task supplies a
   paper plus a slide template (optionally a starting deck) and asks for
@@ -16,7 +16,7 @@ description: >-
 
 ## What this skill is for
 
-Turn a fixed case — paper PDF (+ optional figure files) + a real
+Turn a fixed case — paper PDF(s) (+ optional figure files) + a real
 template (+ optional starting deck) + fixed audience/time/slide-count
 rules in `task.md` — into:
 
@@ -25,22 +25,22 @@ rules in `task.md` — into:
    fonts/colours are never hard-coded);
 2. a **per-slide evidence map** (every claim and figure points to a PDF
    page / block / figure label);
-3. **speaker notes** on every slide;
+3. **speaker notes** on every slide, written for the ear, not the eye;
 4. **render + version records**: exported PDF, per-slide PNGs, font
    substitution report, verification report, artifact hashes, a
-   `ghost_deck.md` argument spine, and honest `result.json` — enough
-   for a third party to re-run and check page by page.
+   `ghost_deck.md` argument spine, and an honest `result.json`.
 
-It is built for the Harbor runtime contract: input under `/input`, work
-under `/app/work`, deliverables under `/app/output` including
-`result.json` with the case's `case_id` and all original
-`output_contract` fields. Budget: ~64 model requests / 900 s — the
-**one-command pipeline below banks a complete deliverable in a single
-model turn**; spend the remaining budget on reading the paper and
-refining the slide plan, never on plumbing or writing content from
-scratch.
+Built for the Harbor runtime contract: input under `/input`, work under
+`/app/work`, deliverables under `/app/output` including `result.json`
+with the case's `case_id` and ALL original `output_contract` fields.
+Budget: ~64 model requests / 900 s. Phase A banks a complete deliverable
+in one command; Phase B is where the scientific quality comes from.
 
-## Step 0 — read the task, then run the whole pipeline (1 command)
+## Phase A — bank a complete, honest deliverable (1 command)
+
+Read `/input/task.md` yourself first; honour its fixed audience,
+duration, language and slide count exactly. File names and domain labels
+are hints only — the actual files are the ground truth. Then run:
 
 ```bash
 SK=/skills/weekly-skill          # the folder containing this SKILL.md
@@ -51,34 +51,64 @@ python $SK/scripts/run_case.py --input /input --work /app/work \
 （若环境只有 `python3` 没有 `python`，换用 `python3`；不要把预算花在
 安装包装上——每个缺失的后端都会自动降级并记录。）
 
-**Before running it, read `/input/task.md` yourself** and honour its
-fixed audience, duration, language and slide count exactly; treat file
-names and domain labels as hints only — the actual files are the ground
-truth.
+`run_case.py` chains probe → parse (EVERY paper) → inspect template
+(+ starting deck) → figure extraction → draft → build → export →
+verify → one mechanical auto-fix pass → result, and writes
+`/app/work/stage_status.json` (per-stage exit codes, seconds, tails).
+It never raises: failed stages are recorded and later stages run on what
+exists; `result.json` is written even when the deck failed.
 
-`run_case.py` chains the full pipeline as subprocesses and writes
-`/app/work/stage_status.json` (per-stage exit codes, seconds, tails):
-probe_case → parse_pdf → inspect_template (+ starting deck) →
-extract_figures → draft_plan → build_deck → export_render →
-verify_deck → one mechanical auto-fix pass → build_result. It never
-raises: a failed stage is recorded and later stages run on what exists,
-and `result.json` is written even when the deck failed (status honest).
+**Content source is decided by the task, not by file names:**
+- paper PDF(s), no edit instruction → **paper-first**: every bullet is
+  drafted as a verbatim paper sentence with page/block evidence;
+- a starting deck plus edit/adapt/改编/适配 wording → **deck-first**:
+  the old deck's slides are migrated page by page and evidence cites
+  `old_deck.pptx` slide numbers;
+- both present without edit wording → paper-first, and the old deck's
+  full text is still dumped to `/app/work/deck_map_deck_text.md`;
+- several papers → all are parsed, all appear in `sources`, figure ids
+  are namespaced per paper (`p2_fig1`), and the fact-check corpus spans
+  every paper;
+- no template → a real default template is generated and the
+  substitution is declared in `uncertainties`; never skip the build.
 
-After it finishes, read the printed summary and
-`/app/output/result.json` + `/app/work/verify_report.md`. Whatever
-`verify_report.md` still flags as FAIL that you can fix by editing
-`/app/work/slide_plan.json` (e.g. dangling figure references, numbers
-not found in the source), fix and re-run steps 1–2 below. Checks you
-cannot fix (e.g. no LibreOffice on the machine) stay as recorded
-uncertainties.
+## Phase B — rewrite the draft into a talk (mandatory, not optional)
 
-**Content source rule**: with a paper PDF the deck is drafted from the
-paper's own sentences (paper-first); with only a starting deck it is
-drafted from the old deck's slides (deck-first, edit/adapt). If both
-exist, paper-first wins and the old deck's full text is still dumped
-to `/app/work/deck_map_deck_text.md` as an extra source.
+The Phase-A draft is deliberately literal: it guarantees evidence, not
+eloquence. **A deck that still has section names as titles and verbatim
+paragraph sentences as bullets is NOT finished.** With the deliverable
+already banked, now do the actual intellectual work on
+`/app/work/slide_plan.json` (schema: **`docs/plan_schema.md`**):
 
-## Step 1 — rebuild after your edits (1 command, repeatable)
+1. Read `/app/output/ghost_deck.md` and the paper's `fulltext.md`
+   sections for the pages you keep. If reading only the titles does not
+   retell the paper's argument, the deck fails the ghost-deck test.
+2. Rewrite every content `title` as an **action title**: one complete
+   conclusion sentence in the task's language, carrying the page's key
+   number or comparison where one exists ("CovDec 在 0.25 采样率下准确率
+   提升 11.3 个百分点", not "Results"). `claim` renders as a bold lead
+   paragraph under the title; make it support the title, not repeat it.
+3. Rewrite bullets as spoken-language points (≤5 per slide, ≤2 lines
+   each): state the finding, then the evidence. **Never change a number,
+   unit, figure label or method name**; keep `evidence.quote` in the
+   source language so the verifier can still match it.
+4. If `task.md` requires Chinese (or another language), translate the
+   visible text — titles, claims, bullets, captions — while keeping
+   numbers, symbols, figure numbers and quotes verbatim.
+5. Rewrite `notes` as a spoken script: opening sentence, which number to
+   stress, transition to the next page, and one anticipated question
+   with its evidence. Do not repeat the bullets verbatim. Match the
+   fixed duration: roughly 150–200 Chinese characters (or 100–130
+   English words) per minute of talk across the whole deck.
+6. Resolve every `TODO` from the real paper text; a plan with TODOs may
+   be built but must never be the final deliverable. Use only layouts
+   present in `template_map.md` and figure ids from `figure_map.json`.
+
+## Phase C — rebuild, verify, and stop on evidence
+
+After every plan edit, re-run all four commands (verify's
+`report_freshness` check rejects stale reports, and `build_result`
+downgrades delivery if the verify report predates the deck):
 
 ```bash
 python $SK/scripts/build_deck.py --template <template.pptx> \
@@ -98,37 +128,24 @@ python $SK/scripts/build_result.py --case /input/case.json \
     --render /app/work/render/render_report.json
 ```
 
-## Step 2 — refine the draft plan (the core intellectual work)
+修订纪律：一轮只修一类问题；同一页两次修不好就拆页或删内容，
+**不再降字号**（阶梯下限 12 pt 已由构建器强制，溢出要点自动移入
+备注并记录）；连续两轮 PASS 即停手。
 
-With a complete deck + result.json already banked, spend any remaining
-budget improving `/app/work/slide_plan.json` in place (see
-**`docs/plan_schema.md`**), then re-run the Step-1 commands:
+**Done means all of these are true:**
+- [ ] slide count == the task's fixed count; cover → outline →
+      problem/method/evidence → conclusion/limitations all present;
+- [ ] `verify_report.md` has no FAIL you could fix by editing the plan;
+      unfixable ones (e.g. no LibreOffice) are named in `uncertainties`;
+- [ ] `ghost_deck.md` reads as a coherent argument in the task language;
+- [ ] every content page has an action title, a claim, real figures with
+      captions/alt text, and spoken speaker notes;
+- [ ] `result.json` carries `case_id`, every original `output_contract`
+      field (sources / uncertainty / change records included), honest
+      `status`, and paths that point into `/app/output`.
 
-- Resolve every `TODO` from the real paper text。留有 TODO 的 plan
-  可以构建，但不允许作为最终交付。
-- **行动标题（action title）**：把每页 `title` 从主题标签（如
-  "Results"）改写成一句完整结论句（如 "CovDec 在 0.25 采样率下
-  准确率提升 11.3 个百分点"）；`claim` 会以加粗首段渲染在正文区，
-  与标题呼应而不是重复。Ghost-deck test：只按顺序读各页标题，应能
-  讲完整个论证，讲不通就先修标题。
-- 要点按本页真实重点取舍、合并（数字必须保持原样）；正文每页
-  不超过 5 条，装不下时宁删内容也不缩字号（阶梯下限 12 pt 已由
-  构建器强制）。
-- 页数、语言、听众、时长以 task.md / case.json 为准；若要求中文汇报，
-  翻译句子但保持每个数字与图表编号与原文一致，`evidence.quote`
-  保留原文语言。
-- 图页使用 figure_map.json 的 `fig_id`，图号沿用源编号（图3 stays 图3）。
-- 只用 `template_map.md` 中存在的版式。
-
-Numbers are copied verbatim from `fulltext.md` — the verifier
-cross-checks every multi-digit/decimal/year token on slides against the
-source. Notes: 讲解顺序、强调点、预期追问，而不是重复要点。
-
-**修订纪律**（每轮修订都遵守）：一轮只修一类问题；deck 一旦改动，
-必须重跑 Step-1 的 build→export→verify→result 四连（verify 的
-report_freshness 检查会拒绝拿旧报告冒充新 PASS）；同一页两次修不好
-就拆页或删内容，**不再降字号**；连续两轮 PASS 即停手，把剩余预算
-用于通读 ghost_deck.md 校准论证主线。
+Do not spend the last turns re-reading the paper: if the wall clock is
+nearly exhausted, ship the banked deliverable with honest status.
 
 ## How the six graded elements are covered
 
@@ -137,14 +154,14 @@ report_freshness 检查会拒绝拿旧报告冒充新 PASS）；同一页两次�
 | 论文主线 | plan 的 claim + page_type 序列（问题→方法→结果→局限），draft_plan 从 structure.json/blocks.jsonl 逐字起草，agent 修订；导出 ghost_deck.md 标题主张链供一键复核主线 |
 | 页结构 | 只用 template_map 中真实存在的版式；占位符缺失时的替代方案全部记入 build_log |
 | 图表引用 | figure_map（页码+题注+裁切区域）→ 幻灯片等比嵌入 + 来源标注 + 语义 alt 文本（题注原文）；verify 核对图号引用、图片 hash 与 alt 覆盖 |
-| 讲解逻辑 | 每页 notes（讲稿+预期追问+溢出要点），duration/audience 来自 task.md |
+| 讲解逻辑 | 每页 notes（讲稿+过渡+预期追问+溢出要点），duration/audience/language 来自 task.md |
 | 模板约束 | 主题字体/颜色不硬编码、逐字节或语义级 theme 一致性校验、字号阶梯、批量页码字段 |
 | 导出渲染 | soffice 导出 PDF + pdftoppm 逐页 PNG、页数一致性、空白页/低墨量页、fc-list 字体替换清单 |
 
 ## Abnormal inputs and honest failure modes
 
-- **模板缺失或不是 zip/pptx** — probe/inspect 会明说；用 python-pptx
-  默认模板继续并把该限制写入 uncertainties，不假装套用了指定模板。
+- **模板缺失或不是 zip/pptx** — probe/inspect 会明说；用真实默认模板
+  继续并把该限制写入 uncertainties，不假装套用了指定模板。
 - **模板缺版式/占位符** — build_deck 在内容区放置替代文本框并在
   build_log 记录 `substitutions`；绝不把论文整段粘进默认空白页。
 - **文本溢出** — 字号阶梯到 12 pt 为止；仍溢出则要点移入备注并记录
@@ -156,11 +173,9 @@ report_freshness 检查会拒绝拿旧报告冒充新 PASS）；同一页两次�
 - **扫描件 PDF** — parse_pdf 的 OCR 阶段自动降级并逐页标注可信度。
 - **导出失败** — render_report 记录 `error`，result.json 降为
   `partial`；不得伪造 PDF/PNG。
-- **预算紧张** — 只跑 Step 0 的一条 `run_case.py` 命令就已交付完整
-  产物；剩余预算再修订。draft_plan 的结论页与问答页也出自论文原句，
-  草稿不修订也能交付；修订只是把 "能用" 提升为 "讲好"。任何时刻都要
-  有一个诚实的 result.json——900 秒墙钟到时还停在 plan 修订是最大
-  的失分模式。
+- **预算紧张** — Phase A 的一条命令就已交付完整产物；草稿不修订也
+  能交付，修订只是把"能用"提升为"讲好"。任何时刻都要有一个诚实的
+  result.json——900 秒墙钟到时还停在 plan 修订是最大的失分模式。
 
 ## What this skill does NOT do
 
@@ -168,3 +183,5 @@ report_freshness 检查会拒绝拿旧报告冒充新 PASS）；同一页两次�
   “文中未报告”。
 - 不重绘论文图表：只裁切/引用原图，保证图与数据对应。
 - 不包含任何预置答案：所有产物来自运行时实际输入。
+- 不把"工具未安装"写成"渲染失败"，也不把"没找到"写成"不相关"；
+  缺证据就标 unknown 并写进 uncertainties。
