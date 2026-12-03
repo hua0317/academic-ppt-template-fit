@@ -28,7 +28,9 @@ Checks (each produces a pass/fail plus machine-readable detail):
                               count == slide count, blank/ink anomalies
                               and font substitutions carried over;
  11. batch consistency        title geometry and body size ladder
-                              distribution across the whole deck.
+                              distribution across the whole deck;
+ 12. slide count vs task      the task's fixed slide count (probe_case
+                              hint) vs both the plan and the deck.
 
 Stdlib only. Exit code 0 even when issues are found — the report, not
 the exit code, carries the verdict.
@@ -127,7 +129,8 @@ def _paras(el):
     return out
 
 
-def verify(deck, template, plan, build_log, parsed_dir, render_report):
+def verify(deck, template, plan, build_log, parsed_dir, render_report,
+           profile=None):
     rep = {"deck": os.path.abspath(deck), "checks": {}, "pages": []}
     ok = lambda name, passed, detail: rep["checks"].__setitem__(
         name, {"pass": bool(passed), "detail": detail})
@@ -150,6 +153,22 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report):
     ok("slide_count_matches_plan",
        not planned_n or len(slide_parts) == planned_n,
        {"planned": planned_n, "actual": len(slide_parts)})
+
+    # 1b. slide count vs the task's fixed count (task.md / case.json
+    # hint captured by probe_case): a fixed-count case that ships the
+    # wrong number of pages is a correctness failure, not a style issue
+    hint = (((profile or {}).get("constraints_hints") or {})
+            .get("slide_count_hint") or {})
+    if hint.get("value"):
+        want = int(hint["value"])
+        plan_vs = not planned_n or planned_n == want
+        ok("slide_count_matches_task",
+           len(slide_parts) == want and plan_vs,
+           {"required": want, "deck": len(slide_parts),
+            "planned": planned_n, "hint_source": hint.get("source")})
+    else:
+        ok("slide_count_matches_task", True,
+           {"required": None, "note": "no slide-count hint in task"})
 
     # 2. inheritance chain
     chains, chain_ok = [], True
@@ -451,6 +470,7 @@ def to_markdown(rep):
 
 def main(argv):
     deck = template = plan_p = build_p = parsed = render_p = out = None
+    prof_p = None
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -466,18 +486,22 @@ def main(argv):
             parsed = argv[i + 1]; i += 1
         elif a == "--render" and i + 1 < len(argv):
             render_p = argv[i + 1]; i += 1
+        elif a == "--profile" and i + 1 < len(argv):
+            prof_p = argv[i + 1]; i += 1
         elif a == "--out" and i + 1 < len(argv):
             out = argv[i + 1]; i += 1
         i += 1
     if not deck:
         sys.stderr.write("usage: verify_deck.py --deck D [--template T] "
                          "[--plan P] [--build B] [--parsed dir] "
-                         "[--render R] [--out O]\n")
+                         "[--render R] [--profile P] [--out O]\n")
         return 2
     plan = read_json(plan_p) if plan_p else None
     build = read_json(build_p) if build_p else None
     render = read_json(render_p) if render_p else None
-    rep = verify(deck, template or deck, plan, build, parsed, render)
+    profile = read_json(prof_p) if prof_p else None
+    rep = verify(deck, template or deck, plan, build, parsed, render,
+                 profile=profile)
     out = out or "verify_report.json"
     write_json(out, rep)
     write_text(os.path.splitext(out)[0] + ".md", to_markdown(rep))
