@@ -52,6 +52,33 @@ REF_ENTRY = re.compile(
     r"|\bet al\.?"                           # ... et al.
     r"|,.*,.*\b(19|20)\d{2}[a-z]?\.\s*$",    # authors..., .... 1998.
     re.I)
+# when the task fixes Chinese as the presentation language, stock English
+# section names are mirrored into Chinese so even the UNREFINED draft
+# carries a Chinese frame; the agent still rewrites them into action
+# titles in Phase B (they remain label titles by design)
+ZH_SECTION = {
+    "introduction": "引言", "background": "背景",
+    "related work": "相关工作", "method": "方法", "methods": "方法",
+    "methodology": "方法", "approach": "方法",
+    "experiments": "实验", "experiment": "实验",
+    "experimental setup": "实验设置", "results": "结果",
+    "evaluation": "评估", "discussion": "讨论",
+    "conclusion": "结论", "conclusions": "结论",
+    "limitations": "局限", "limitation": "局限",
+    "future work": "未来工作", "applications": "应用",
+    "application": "应用", "dataset": "数据集", "datasets": "数据集",
+    "implementation": "实现", "analysis": "分析", "abstract": "摘要",
+}
+
+
+def zh_frame(title, hints):
+    """Mirror a stock English section title into '中文（English）' when the
+    task language is Chinese; anything else is returned unchanged."""
+    if ((hints or {}).get("language_hint")) != "zh":
+        return title
+    key = re.sub(r"^\d+[\.\s]*", "", (title or "").strip()).lower()
+    zh = ZH_SECTION.get(key)
+    return "%s（%s）" % (zh, title) if zh else title
 
 
 def load_blocks(parsed_dir):
@@ -204,6 +231,10 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
                         and not re.search(r"university|institut|学院",
                                           t["text_verbatim"], re.I))
     sections = section_body_blocks(blocks, st.get("headings") or [])
+    # Chinese task? mirror stock English section names into a bilingual
+    # frame so the unrefined draft already speaks the task's language
+    for s in sections:
+        s["title"] = zh_frame(s["title"], hints)
     # split conclusion-like sections out: they feed the conclusion/QA
     # pages with verbatim sentences instead of getting a content page
     concl_secs = [s for s in sections if CONCL_PAT.search(s["title"])]
