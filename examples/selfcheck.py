@@ -25,6 +25,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
+import xml.etree.ElementTree as ET
+
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, "..", "scripts")
@@ -345,6 +349,21 @@ def main():
                 os.path.join(WORK, "case_profile.json"))
         rep = json.load(open(vr, encoding="utf-8"))
         c = rep["checks"]
+        # the page claim must be VISIBLE on the slide (bold lead
+        # paragraph), and the draft's claim=first-bullet duplication
+        # must be de-duplicated
+        plan = json.load(open(plan_path, encoding="utf-8"))
+        claim_s3 = [s for s in plan["slides"] if s.get("claim")
+                    and s.get("page_type") == "content"][0]
+        zf = zipfile.ZipFile(deck)
+        s3 = ET.fromstring(zf.read("ppt/slides/slide%d.xml"
+                                   % claim_s3["n"]))
+        s3_text = "".join(t.text or ""
+                          for t in s3.iter("{%s}t" % A_NS))
+        n_occ = s3_text.count(claim_s3["claim"][:30])
+        check("claim rendered once [%s]" % engine, n_occ == 1,
+              "occurrences=%d claim=%r" % (n_occ,
+                                           claim_s3["claim"][:40]))
         check("slide count vs task [%s]" % engine,
               c["slide_count_matches_task"]["pass"],
               json.dumps(c["slide_count_matches_task"]["detail"],
