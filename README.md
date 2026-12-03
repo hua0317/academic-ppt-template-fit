@@ -33,7 +33,7 @@ scripts/
   build_result.py         # 装配 /app/output/result.json 并复制全部证据件
 examples/
   make_fixture.py         # 生成合成模板+合成论文+旧 deck 夹具（示意，非正式案例）
-  selfcheck.py            # 端到端自测：双引擎 62 项断言（产物写临时目录）
+  selfcheck.py            # 端到端自测：双引擎 76 项断言（产物写临时目录）
   minimal_example.md      # 最小调用示例（示意输出，非正式案例结果）
 ```
 
@@ -70,8 +70,11 @@ python $SK/scripts/run_case.py --input /input --work /app/work \
 build→export→verify→一次机械自动修复→result），逐阶段把退出码、耗时
 与输出尾部写入 `/app/work/stage_status.json`（效率与稳定性证据），
 任何阶段失败都如实降级并在 result.json 中标注，**不会中途崩溃**。
-内容源规则：有论文走 paper-first（要点=论文原句+证据）；只有起始
-deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
+内容源规则由任务措辞决定：无编辑指令时论文走 paper-first（要点=论文
+原句+证据）；任务要求改编/适配起始 deck 时走 deck-first（旧稿逐页迁移，
+证据指向旧 deck 页码），即使论文同时存在也不丢旧稿；多篇论文全部解析
+并进入 sources 与数字核查语料；无模板时生成真实默认模板继续构建并声明
+限制。
 
 修订 `/app/work/slide_plan.json` 后按 SKILL.md Step 1 的四条命令重建
 （build_deck → export_render → verify_deck → build_result）；各阶段
@@ -139,12 +142,14 @@ verify 的 report_freshness 检查会拒绝旧报告冒充新 PASS。
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 62 项断言覆盖双引擎与 run_case
+   `python examples/selfcheck.py` —— 76 项断言覆盖双引擎与 run_case
    编排器；所有产物写入系统临时目录（首行打印路径），不会在技能包
    内留下任何二进制文件（平台预检拒收 .pdf/.pptx 等类型，历史上曾
    有提交因 selfcheck 残留被整包拒收）。断言覆盖：继承链、主题保真、
    图件嵌入与宽高比、备注覆盖、溢出移备注、字号阶梯下限、数字溯源、
-   页数对照任务要求、result.json 契约、run_case paper-first/deck-first
+   页数对照任务要求、result.json 契约（含 sources/uncertainty/
+   change_records 全字段类型与路径）、run_case paper-first/deck-first
+   及无模板降级、纸+旧稿适配、双论文、非法引擎名拒绝等场景、图件 alt
    两种模式的端到端产出与证据来源。
 2. 打开 `verify_report.md`：确认 16 项检查无 FAIL；有 FAIL 先修 plan
    再重建。
@@ -224,10 +229,33 @@ verify 的 report_freshness 检查会拒绝旧报告冒充新 PASS。
   问题、deck 改动必须重跑四连、两次修不好就拆页不降字号、两轮
   PASS 即停手）；verify 检查由 14 项增至 16 项；selfcheck 由 60 项
   增至 62 项。
+- **重读题目后的结构性重构 → v2.0**：138886（v1.4）实为平台
+  evaluation_error（沙箱 ConnectRefused，未计分），并非新低分。
+  不再微调排版，而是逐项对照运行契约重审，修复五处结构性失分点：
+  ① output_contract 映射补全 sources / uncertainty / change_records
+  / slide_count / ghost_deck 等字段并修正优先级（change_records 不再
+  被通用 record 规则吞成路径字符串）；② 渲染件契约路径改指
+  /app/output 的交付副本而非 /app/work 中间件；③ 编辑/适配场景由
+  task.md 措辞驱动：有起始 deck 且任务含改编/适配/adapt 语义时
+  deck-first，即使论文同时存在也不丢旧稿；④ 无模板输入改为生成真实
+  默认模板继续构建（此前直接跳过构建，与文档承诺不符）；
+  ⑤ 多论文全量解析：sources 完整、图件 id 按论文命名空间隔离
+  （p2_fig1）、数字核查语料合并全部论文。SKILL.md 重写为
+  Phase A（一条命令 bank 完整交付）→ Phase B（**强制**把机械草稿
+  重写为行动标题+口语讲稿，含语言与时长要求）→ Phase C（四连重建
+  +证据化停手清单）；build_result 新增 verify 报告陈旧降级与
+  run_case 逐阶段耗时进入 change_records（效率证据）。selfcheck
+  新增契约全字段、无模板、纸+旧稿适配、双论文、非法引擎名五组
+  场景，62 → 76 项断言全过。
 
 ## 维护
 
-版本 1.5（2026-12）。更新记录：
+版本 2.0（2026-12）。更新记录：
+
+- 2026-12-03：v2.0。运行契约级重构：output_contract 全字段映射与
+  优先级修正、渲染件路径指向交付目录、编辑/适配由任务措辞驱动、
+  无模板默认降级真正生效、多论文全量解析与图件命名空间隔离；
+  SKILL.md 改为 Phase A/B/C 强制修订流程；selfcheck 76 项。
 
 - 2026-12-03：v1.5。学习同一周赛公开高分作品（74/100）与成熟同类
   Skill：图片语义 alt + figure_alt_text 检查、report_freshness 报告
