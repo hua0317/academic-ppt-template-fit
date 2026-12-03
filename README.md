@@ -26,7 +26,7 @@ scripts/
   build_result.py         # 装配 /app/output/result.json 并复制全部证据件
 examples/
   make_fixture.py         # 生成合成模板+合成论文夹具（示意，非正式案例）
-  selfcheck.py            # 端到端自测：双引擎 45 项断言（产物写临时目录）
+  selfcheck.py            # 端到端自测：双引擎 47 项断言（产物写临时目录）
   minimal_example.md      # 最小调用示例（示意输出，非正式案例结果）
 ```
 
@@ -58,11 +58,12 @@ python $SK/scripts/parse_pdf.py /input/<paper>.pdf --outdir /app/work/parsed --o
 python $SK/scripts/inspect_template.py /input/<template>.pptx --out /app/work/template_map.json
 python $SK/scripts/extract_figures.py /input/<paper>.pdf --parsed /app/work/parsed \
     --outdir /app/work/figures
-# 机械起草：要点为逐字原句 + page/block 证据，页数对齐 task.md 的固定值
+# 机械起草：要点/结论页/问答页均为逐字原句 + page/block 证据，页数对齐
+# task.md 的固定值；草稿不修订即可直接构建
 python $SK/scripts/draft_plan.py --parsed /app/work/parsed \
     --figures /app/work/figures/figure_map.json --map /app/work/template_map.json \
     --out /app/work/slide_plan.json --profile /app/work/case_profile.json
-# …Agent 就地修订该 plan：消灭 TODO、改写 claim、按 task.md 语言翻译 …
+# …先构建落盘（bank 完整交付），剩余预算再就地修订 plan 并重建 …
 python $SK/scripts/build_deck.py --template /input/<template>.pptx \
     --map /app/work/template_map.json --plan /app/work/slide_plan.json \
     --figures /app/work/figures/figure_map.json \
@@ -101,11 +102,11 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
    对照主题字体的替换风险；全部写入 render_report.json。
 6. **机械起草（draft_plan.py）**：从 structure.json 的章节切块与
    blocks.jsonl 的逐字正文生成 slide_plan 草稿——每条要点是带
-   page/block_id/quote 的原句，页数按 task.md 固定值分配槽位
-   （封面+提纲+正文/图页+结论+问答），未挂载的图自动补图页，结论/
-   局限/追问以 TODO 标出。该机制把"内容来自真实论文"变成结构性保证，
-   Agent 的模型请求集中在修订而非从零撰写；草稿 plan 未编辑也可直接
-   构建（selfcheck 中即有该项断言）。
+   page/block_id/quote 的原句；结论/讨论/局限类章节自动馈入结论页与
+   问答页（问答取带 limitation/however 等标记的原句且与结论页去重），
+   页数按 task.md 固定值分配槽位，未挂载的图自动补图页。该机制把
+   "内容来自真实论文"变成结构性保证；草稿未编辑即可直接构建，
+   Agent 的模型请求集中在"先落盘、后修订"。
 7. **诚实性机制**：每个阶段状态落盘；result.json 强制 case_id 与
    output_contract 字段齐全（无生产者的字段置 null 并记入
    uncertainties）；verify 把页面上每个多位数/小数/年份与源文本比对，
@@ -125,7 +126,7 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 45 项断言覆盖双引擎；所有产物写入
+   `python examples/selfcheck.py` —— 47 项断言覆盖双引擎；所有产物写入
    系统临时目录（首行打印路径），不会在技能包内留下任何二进制文件
    （平台预检拒收 .pdf/.pptx 等类型，历史上曾有提交因 selfcheck
    残留被整包拒收）。
@@ -142,13 +143,17 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 ## 验证记录（开发期自测，非平台成绩）
 
 - `examples/selfcheck.py`（合成夹具：python-pptx 默认模板 11 版式 +
-  4 页合成论文 + 3 页起始 deck）：双引擎 45/45 通过。新增断言覆盖
-  draft_plan 机械起草（要点逐字引用可在源文中找到、未编辑草稿可直接
-  构建、无溢出、图形不出画布、数字可溯源）与起始 deck 全文/备注导出。
+  4 页合成论文 + 3 页起始 deck）：双引擎 47/47 通过。断言覆盖
+  draft_plan 机械起草（要点逐字引用可在源文中找到、结论/问答页零
+  TODO、未编辑草稿可直接构建、无溢出、图形不出画布、数字可溯源）与
+  起始 deck 全文/备注导出。
 - 真实论文抽查（15 页双栏 ACL 论文 S2ORC）：4/4 题注图件正确裁切，
-  矢量散点图坐标轴与图例完整保留；draft_plan 按固定 8 页精确产出，
-  双引擎构建后除导出项外全部校验通过（唯一未过项为本机无 LibreOffice
-  导致导出未执行，评测环境具备 office-renderer 时会执行）。
+  矢量散点图坐标轴与图例完整保留；行尾断词经语料自参照词典修复
+  （"aug-mented"→"augmented"，"publicly-available" 等真复合词保留），
+  断词残留 0；draft_plan 按固定 8 页精确产出、结论/问答页全部出自
+  论文原句（30/30 条要点带证据），双引擎构建后除导出项外全部校验
+  通过（唯一未过项为本机无 LibreOffice 导致导出未执行，评测环境具备
+  office-renderer 时会执行）。
 
 ## 反馈迭代记录
 
@@ -161,11 +166,25 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
   所有者可读），据此推断瓶颈在 64 请求/900s 预算下 Agent 手写 8 页
   plan 的完整性与证据质量；本版把 plan 起草机械化，并补题注去重与
   自适应高度、画布越界检查、起始 deck 全文导出。
+- **137343=55.67 / 138131=59.67（均 partial，评语同前）→ v1.2**：
+  v1.1 相对 v1.0 仅 +1.33 分（评分步长约 2.67，存在运行间方差），
+  判断瓶颈不在 Skill 代码质量而在 harness Agent 的运行完成度——
+  v1.1 的"先修订后构建"顺序可能让 Agent 在 900s 墙钟内没有落盘任何
+  完整交付。v1.2 把 SKILL.md 工作流反转为"机械起草→立即构建→先
+  bank 完整 result.json→剩余预算再修订"，并把结论/问答页也改为机械
+  起草（真实论文实测 TODO 清零）；同时修复 PDF 行尾断词（语料自参照
+  词典法，复合词保留）与问答页与结论页句子重复问题。附加分核查：
+  三笔 total_score 均严格等于 harbor_reward×100，无任何 +5 痕迹，
+  GITHUB_URL.txt 格式与仓库匿名可访问性均符合题目要求。
 
 ## 维护
 
-版本 1.1（2026-12）。更新记录：
+版本 1.2（2026-12）。更新记录：
 
+- 2026-12-03：v1.2。SKILL.md 工作流反转为"起草→构建→落盘→修订"
+  （先 bank 完整交付）；draft_plan 的结论/问答页机械化（零 TODO、
+  与结论页去重）；pdf_extract 新增行尾断词语料自参照修复；selfcheck
+  由 45 项增至 47 项。
 - 2026-12-03：v1.1。新增 `scripts/draft_plan.py`（机械起草）、
   题注前缀去重与自适应高度、`shapes_within_canvas` 校验、起始 deck
   全文与备注导出；SKILL.md 工作流改为"起草+修订"；selfcheck 由 37 项
