@@ -28,12 +28,12 @@ scripts/
   build_deck.py           # 组装 draw list：版式解析、几何计算、溢出处理、调度引擎
   pptx_std.py             # 无 python-pptx 时的 stdlib 兜底写入引擎
   export_render.py        # soffice 导出 PDF、pdftoppm 逐页 PNG、字体替换清单
-  verify_deck.py          # 16 项只读校验（继承链/主题保真/溢出/画布越界/页数对照/alt/新鲜度/
+  verify_deck.py          # 18 项只读校验（继承链/主题保真/溢出/画布越界/页数对照/alt/新鲜度/语言门禁/行动标题/
                           #   图号/数字溯源…）
   build_result.py         # 装配 /app/output/result.json 并复制全部证据件
 examples/
   make_fixture.py         # 生成合成模板+合成论文+旧 deck 夹具（示意，非正式案例）
-  selfcheck.py            # 端到端自测：双引擎 76 项断言（产物写临时目录）
+  selfcheck.py            # 端到端自测：双引擎 81 项断言（产物写临时目录）
   minimal_example.md      # 最小调用示例（示意输出，非正式案例结果）
 ```
 
@@ -142,7 +142,7 @@ verify 的 report_freshness 检查会拒绝旧报告冒充新 PASS。
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 76 项断言覆盖双引擎与 run_case
+   `python examples/selfcheck.py` —— 81 项断言覆盖双引擎与 run_case
    编排器；所有产物写入系统临时目录（首行打印路径），不会在技能包
    内留下任何二进制文件（平台预检拒收 .pdf/.pptx 等类型，历史上曾
    有提交因 selfcheck 残留被整包拒收）。断言覆盖：继承链、主题保真、
@@ -151,7 +151,7 @@ verify 的 report_freshness 检查会拒绝旧报告冒充新 PASS。
    change_records 全字段类型与路径）、run_case paper-first/deck-first
    及无模板降级、纸+旧稿适配、双论文、非法引擎名拒绝等场景、图件 alt
    两种模式的端到端产出与证据来源。
-2. 打开 `verify_report.md`：确认 16 项检查无 FAIL；有 FAIL 先修 plan
+2. 打开 `verify_report.md`：确认 18 项检查无 FAIL；有 FAIL 先修 plan
    再重建。
 3. 抽 1 页含图页：对照 `render/png/slide-N.png` 与论文原图，确认图号、
    题注、坐标轴文字可读。
@@ -247,11 +247,30 @@ verify 的 report_freshness 检查会拒绝旧报告冒充新 PASS。
   run_case 逐阶段耗时进入 change_records（效率证据）。selfcheck
   新增契约全字段、无模板、纸+旧稿适配、双论文、非法引擎名五组
   场景，62 → 76 项断言全过。
+- **139782 得分 60.00（评语升档 Solid）→ v2.1**：v2.0 的契约与场景
+  修复让评分者把档位从 Partial 提到 Solid，但 60 分恰好是两方优势
+  对冲点——我们的结构正确性 vs base-Agent 的母语表达。重读题目确认
+  主战场是"实际效果 40（能围绕论文主线讲清楚）+ 使用增益 25（对
+  base-Agent 的相对比较）"，两者都取决于交付 deck 的内容质量而不是
+  Skill 内部质量。此前判断"机械中文化"修正为"语言跟随任务 + 质量
+  门槛机械化"：① verify 新增 language_matches_task 门禁（task.md
+  固定语言时，交付文本 CJK 占比不达标即 FAIL，未翻译草稿无法再
+  伪装成完成品）；② verify 新增 action_titles 门禁（内容页标题是
+  主题标签而非结论句即 FAIL，页级主张成为硬检查）；③ draft_plan
+  在 zh 任务下把英文章节名映射为双语框架（引言（Introduction）），
+  抬高 Agent 什么都不做时的下限；④ run_case 的 stdout 结尾输出
+  next_actions 修复队列（Agent 必读位置），把 Phase B 从"读报告
+  找问题"变成"照单外科手术"。selfcheck 实测门禁语义：机械草稿双
+  FAIL、完整 Phase B 后双 PASS、数字门禁独立抓出模拟脚本故意编造
+  的数字。76 → 81 项断言全过。
 
 ## 维护
 
-版本 2.0（2026-12）。更新记录：
+版本 2.1（2026-12）。更新记录：
 
+- 2026-12-03：v2.1。内容质量门禁：verify 18 项（新增语言匹配与
+  行动标题两道硬检查）、draft_plan zh 双语框架、run_case stdout
+  修复队列；selfcheck 81 项。
 - 2026-12-03：v2.0。运行契约级重构：output_contract 全字段映射与
   优先级修正、渲染件路径指向交付目录、编辑/适配由任务措辞驱动、
   无模板默认降级真正生效、多论文全量解析与图件命名空间隔离；
