@@ -27,7 +27,8 @@ rules in `task.md` — into:
    page / block / figure label);
 3. **speaker notes** on every slide;
 4. **render + version records**: exported PDF, per-slide PNGs, font
-   substitution report, verification report, artifact hashes — enough
+   substitution report, verification report, artifact hashes, a
+   `ghost_deck.md` argument spine, and honest `result.json` — enough
    for a third party to re-run and check page by page.
 
 It is built for the Harbor runtime contract: input under `/input`, work
@@ -123,13 +124,19 @@ Numbers are copied verbatim from `fulltext.md` — the verifier
 cross-checks every multi-digit/decimal/year token on slides against the
 source. Notes: 讲解顺序、强调点、预期追问，而不是重复要点。
 
+**修订纪律**（每轮修订都遵守）：一轮只修一类问题；deck 一旦改动，
+必须重跑 Step-1 的 build→export→verify→result 四连（verify 的
+report_freshness 检查会拒绝拿旧报告冒充新 PASS）；同一页两次修不好
+就拆页或删内容，**不再降字号**；连续两轮 PASS 即停手，把剩余预算
+用于通读 ghost_deck.md 校准论证主线。
+
 ## How the six graded elements are covered
 
 | 要素 | 机制 |
 |---|---|
-| 论文主线 | plan 的 claim + page_type 序列（问题→方法→结果→局限），draft_plan 从 structure.json/blocks.jsonl 逐字起草，agent 修订 |
+| 论文主线 | plan 的 claim + page_type 序列（问题→方法→结果→局限），draft_plan 从 structure.json/blocks.jsonl 逐字起草，agent 修订；导出 ghost_deck.md 标题主张链供一键复核主线 |
 | 页结构 | 只用 template_map 中真实存在的版式；占位符缺失时的替代方案全部记入 build_log |
-| 图表引用 | figure_map（页码+题注+裁切区域）→ 幻灯片等比嵌入 + 来源标注；verify 核对图号引用与图片 hash |
+| 图表引用 | figure_map（页码+题注+裁切区域）→ 幻灯片等比嵌入 + 来源标注 + 语义 alt 文本（题注原文）；verify 核对图号引用、图片 hash 与 alt 覆盖 |
 | 讲解逻辑 | 每页 notes（讲稿+预期追问+溢出要点），duration/audience 来自 task.md |
 | 模板约束 | 主题字体/颜色不硬编码、逐字节或语义级 theme 一致性校验、字号阶梯、批量页码字段 |
 | 导出渲染 | soffice 导出 PDF + pdftoppm 逐页 PNG、页数一致性、空白页/低墨量页、fc-list 字体替换清单 |
