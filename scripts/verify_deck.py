@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """Read-only verification of the finished deck — the "逐页核对" record.
 
-Checks (each produces a pass/fail plus machine-readable detail):
+Checks (18 pass/fail checks in the report; the numbered items below group
+closely related ones, e.g. package_integrity + slide_count_matches_plan):
   1. package integrity        zip opens, presentation.xml parses, slide
                               count matches the plan/build log;
   2. inheritance chain        slide -> slideLayout -> slideMaster ->
