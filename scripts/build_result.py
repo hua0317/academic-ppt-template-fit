@@ -22,7 +22,36 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import read_json, write_json, now_iso  # noqa: E402
+from common import read_json, write_json, write_text, now_iso  # noqa: E402
+
+
+def _ghost_deck(plan, ev_map):
+    """Title + claim chain with per-page evidence locators: reading only
+    this file should retell the paper's argument (ghost-deck test)."""
+    slides = (plan or {}).get("slides") or []
+    if not slides:
+        return ""
+    lines = ["# Ghost deck — 标题主张链", "",
+             "只按顺序读下面的主张行，应当讲完整个论证；"
+             "讲不通就先修 slide_plan.json 的标题与 claim。", ""]
+    ev_pages = {str(p.get("slide")): p for p in
+                ((ev_map or {}).get("pages") or [])}
+    for s in slides:
+        n = s.get("n")
+        title = (s.get("title") or "").strip()
+        claim = (s.get("claim") or "").strip()
+        lines.append("%s. **%s**" % (n, title or "(untitled)"))
+        if claim and claim != title:
+            lines.append("   主张：%s" % claim)
+        ev = (ev_pages.get(str(n)) or {}).get("evidence") or []
+        locs = []
+        for e in (ev if isinstance(ev, list) else [])[:3]:
+            if isinstance(e, dict) and (e.get("source") or e.get("page")):
+                locs.append("%s p%s" % (e.get("source") or "paper",
+                                        e.get("page", "?")))
+        if locs:
+            lines.append("   证据：%s" % "; ".join(locs))
+    return "\n".join(lines) + "\n"
 
 
 def _sha256(path):
@@ -73,7 +102,7 @@ def _evidence_map(build_log, figure_map):
 
 
 def main(argv):
-    case_p = work = outdir = deck = render_p = None
+    case_p = work = outdir = deck = render_p = plan_p = None
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -85,6 +114,8 @@ def main(argv):
             outdir = argv[i + 1]; i += 1
         elif a == "--deck" and i + 1 < len(argv):
             deck = argv[i + 1]; i += 1
+        elif a == "--plan" and i + 1 < len(argv):
+            plan_p = argv[i + 1]; i += 1
         elif a == "--render" and i + 1 < len(argv):
             render_p = argv[i + 1]; i += 1
         i += 1
@@ -143,6 +174,21 @@ def main(argv):
     write_json(os.path.join(outdir, "evidence_map.json"), ev_map)
     artifacts.append({"path": os.path.join(outdir, "evidence_map.json"),
                       "kind": "evidence-mapping"})
+    # --- ghost deck: the argument spine, readable in one minute
+    plan_full = read_json(plan_p) if plan_p else read_json(
+        os.path.join(work, "slide_plan.json"))
+    if not plan_full and build_log:
+        # fall back to the build log, which carries n/title/claim/type
+        plan_full = {"slides": [
+            {"n": s.get("n"), "title": s.get("title"),
+             "claim": s.get("claim"),
+             "page_type": s.get("page_type")}
+            for s in build_log.get("slides", [])]}
+    ghost = _ghost_deck(plan_full, ev_map)
+    if ghost:
+        write_text(os.path.join(outdir, "ghost_deck.md"), ghost)
+        artifacts.append({"path": os.path.join(outdir, "ghost_deck.md"),
+                          "kind": "argument-spine"})
     for src, sub, kind in [
             (os.path.join(work, "build_log.json"), "", "build-log"),
             (os.path.join(work, "verify_report.json"), "", "verify-report"),
