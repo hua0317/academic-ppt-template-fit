@@ -12,9 +12,20 @@ fixture/
   task.md          # “8 页中文组会汇报，10 分钟，套用 template.pptx …”
   paper.pdf        # 4 页合成论文，含 Figure 1/2 与具体数字
   template.pptx    # 含 11 个版式的真实母版模板
+  deck.pptx        # 3 页"旧稿"，用于验证起始 deck 导出与 deck-first 迁移
 ```
 
 ## 调用
+
+一条命令跑完整条流水线（推荐，编排器逐阶段记录状态与耗时）：
+
+```bash
+SK=/path/to/skill
+python $SK/scripts/run_case.py --input fixture --work work --output output \
+    --max-slides 8
+```
+
+分阶段手动调用（用于调试或编排器之外的定制流程）：
 
 ```bash
 SK=/path/to/skill
@@ -60,8 +71,9 @@ python $SK/scripts/build_result.py --case fixture/case.json --work work \
  "uncertainties": []}
 ```
 
-完整自测（47 项断言，含溢出移备注、图件 hash 核对、数字溯源、机械起草
-plan 的逐字引用与零 TODO 可构建性）：
+完整自测（58 项断言，含溢出移备注、图件 hash 核对、数字溯源、页数
+对照任务、机械起草 plan 的逐字引用与零 TODO 可构建性、run_case
+编排器 paper-first / deck-first 两种模式端到端）：
 
 ```bash
 python examples/selfcheck.py
