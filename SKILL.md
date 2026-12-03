@@ -34,127 +34,74 @@ It is built for the Harbor runtime contract: input under `/input`, work
 under `/app/work`, deliverables under `/app/output` including
 `result.json` with the case's `case_id` and all original
 `output_contract` fields. Budget: ~64 model requests / 900 s — the
-workflow below needs **~10 model turns to bank a complete deliverable**
-(steps 0–5 are all single commands); spend whatever remains on the
-optional refinement in step 6, never on plumbing or writing content
-from scratch.
+**one-command pipeline below banks a complete deliverable in a single
+model turn**; spend the remaining budget on reading the paper and
+refining the slide plan, never on plumbing or writing content from
+scratch.
 
-## Step 0 — probe (1 command, no thinking first)
+## Step 0 — read the task, then run the whole pipeline (1 command)
 
 ```bash
 SK=/skills/weekly-skill          # the folder containing this SKILL.md
-python $SK/scripts/probe_case.py --input /input --work /app/work
+python $SK/scripts/run_case.py --input /input --work /app/work \
+    --output /app/output [--max-slides N]
 ```
 
-（若环境只有 `python3` 没有 `python`，以下所有命令换用 `python3`；
-不要把预算花在安装包装上——每个缺失的后端都会自动降级并记录。）
+（若环境只有 `python3` 没有 `python`，换用 `python3`；不要把预算花在
+安装包装上——每个缺失的后端都会自动降级并记录。）
 
-Read the printed summary and `/app/work/case_profile.json`: which PDF is
-the paper, which file is the template, whether a starting deck exists,
-what `case_id` and `output_contract` require, and which tools are
-actually installed. **Read `/input/task.md` yourself** and honour its
-fixed audience, duration and slide count exactly; treat file names and
-domain labels as hints only — the actual files are the ground truth.
+**Before running it, read `/input/task.md` yourself** and honour its
+fixed audience, duration, language and slide count exactly; treat file
+names and domain labels as hints only — the actual files are the ground
+truth.
 
-## Step 1 — parse the paper and inspect the template (3 commands)
+`run_case.py` chains the full pipeline as subprocesses and writes
+`/app/work/stage_status.json` (per-stage exit codes, seconds, tails):
+probe_case → parse_pdf → inspect_template (+ starting deck) →
+extract_figures → draft_plan → build_deck → export_render →
+verify_deck → one mechanical auto-fix pass → build_result. It never
+raises: a failed stage is recorded and later stages run on what exists,
+and `result.json` is written even when the deck failed (status honest).
 
-```bash
-python $SK/scripts/parse_pdf.py <paper.pdf> --outdir /app/work/parsed --ocr auto
-python $SK/scripts/inspect_template.py <template.pptx> --out /app/work/template_map.json
-python $SK/scripts/extract_figures.py <paper.pdf> --parsed /app/work/parsed \
-    --outdir /app/work/figures
-```
+After it finishes, read the printed summary and
+`/app/output/result.json` + `/app/work/verify_report.md`. Whatever
+`verify_report.md` still flags as FAIL that you can fix by editing
+`/app/work/slide_plan.json` (e.g. dangling figure references, numbers
+not found in the source), fix and re-run steps 1–2 below. Checks you
+cannot fix (e.g. no LibreOffice on the machine) stay as recorded
+uncertainties.
 
-Then read, in this order: `template_map.md` (layout palette — the only
-layouts you may use), `parsed/structure.json` + `parsed/fulltext.md`
-(the paper's storyline), `figures/figure_map.json` (which figures exist,
-with page + caption + confidence). If a stage reports `partial`/`failed`
-in `parsed/summary.json`, continue with what exists and record the
-limitation — never invent content.
+**Content source rule**: with a paper PDF the deck is drafted from the
+paper's own sentences (paper-first); with only a starting deck it is
+drafted from the old deck's slides (deck-first, edit/adapt). If both
+exist, paper-first wins and the old deck's full text is still dumped
+to `/app/work/deck_map_deck_text.md` as an extra source.
 
-If the case also supplies a **starting deck**, run
-`inspect_template.py <deck.pptx> --out /app/work/deck_map.json` on it as
-well: besides the layout map it writes `deck_map_deck_text.md` with the
-**full text and notes of every existing slide** — mine that as an extra
-content source when re-planning. The default
-`replace_existing: true` rebuilds all slides on the *template*; set it
-to `false` only if the task asks to keep the old slides and append.
-
-## Step 2 — draft the plan mechanically, then BUILD IMMEDIATELY
-
-Get a **mechanically drafted plan whose bullets are verbatim source
-sentences with page/block evidence** — this guarantees the deck is
-derived from the actual paper and saves model budget:
-
-```bash
-python $SK/scripts/draft_plan.py --parsed /app/work/parsed \
-    --figures /app/work/figures/figure_map.json \
-    --map /app/work/template_map.json --out /app/work/slide_plan.json \
-    --profile /app/work/case_profile.json [--max-slides N]
-```
-
-**Do NOT stop to polish the plan yet.** The draft (conclusion and Q&A
-pages included, drafted from the paper's own conclusion/limitation
-sentences) is already buildable — proceed straight to Step 3 so a
-complete deck + result.json exists on disk as early as possible.
-Refinement (Step 5) happens AFTER that baseline is banked.
-
-## Step 3 — build the deck (1 command)
+## Step 1 — rebuild after your edits (1 command, repeatable)
 
 ```bash
 python $SK/scripts/build_deck.py --template <template.pptx> \
     --map /app/work/template_map.json --plan /app/work/slide_plan.json \
     --figures /app/work/figures/figure_map.json \
     --out /app/output/deck.pptx --work /app/work
-```
-
-The builder (python-pptx if installed, else a stdlib writer) applies the
-deterministic layout policy documented in `docs/plan_schema.md`: titles
-and bullets go into real placeholders; figures fit their box preserving
-aspect ratio; body size comes from the 20/18/16/14/12 pt ladder and
-overflowing bullets move to the notes (logged) — fonts are never shrunk
-below 12 pt; a slide-number field is added when layouts lack one. Read
-`/app/work/build_log.json`: every substitution, size decision and moved
-bullet is recorded there.
-
-## Step 4 — export and verify (2 commands)
-
-```bash
 python $SK/scripts/export_render.py --deck /app/output/deck.pptx \
     --map /app/work/template_map.json --outdir /app/work/render
 python $SK/scripts/verify_deck.py --deck /app/output/deck.pptx \
     --template <template.pptx> --plan /app/work/slide_plan.json \
     --build /app/work/build_log.json --parsed /app/work/parsed \
     --render /app/work/render/render_report.json \
+    --profile /app/work/case_profile.json \
     --out /app/work/verify_report.json
-```
-
-Fix whatever `verify_report.md` flags as FAIL that you can fix by
-editing the plan (e.g. dangling figure references, numbers not found in
-the source, missing notes) and re-run steps 3–4. Checks you cannot fix
-(e.g. no LibreOffice on the machine) stay as recorded uncertainties.
-
-## Step 5 — assemble the result (1 command)
-
-```bash
 python $SK/scripts/build_result.py --case /input/case.json \
     --work /app/work --outdir /app/output --deck /app/output/deck.pptx \
     --render /app/work/render/render_report.json
 ```
 
-This writes `/app/output/result.json` (`case_id`, all `output_contract`
-fields, honest `status` ∈ complete/partial/failed, sources, evidence
-map, uncertainties, change log, artifact hashes) and copies the deck,
-rendered PDF/PNGs, evidence map, template map, build log and
-verification report into `/app/output`. **Write a minimal honest
-result.json early** (you may run this step right after step 3 and again
-at the end) — a partial result that says its limits beats a missing one.
-
-## Step 6 — refine the draft plan (only if budget remains)
+## Step 2 — refine the draft plan (the core intellectual work)
 
 With a complete deck + result.json already banked, spend any remaining
 budget improving `/app/work/slide_plan.json` in place (see
-**`docs/plan_schema.md`**), then re-run steps 3–5:
+**`docs/plan_schema.md`**), then re-run the Step-1 commands:
 
 - Resolve every `TODO` from the real paper text。留有 TODO 的 plan
   可以构建，但不允许作为最终交付。
@@ -196,12 +143,11 @@ source. Notes: 讲解顺序、强调点、预期追问，而不是重复要点�
 - **扫描件 PDF** — parse_pdf 的 OCR 阶段自动降级并逐页标注可信度。
 - **导出失败** — render_report 记录 `error`，result.json 降为
   `partial`；不得伪造 PDF/PNG。
-- **预算紧张** — 严格按 Step 0→5 顺序执行：probe + parse + inspect +
-  extract_figures + **draft_plan + build + export + verify +
-  build_result**（此时已有一份完整可交付），再考虑 Step 6 修订。
-  draft_plan 的结论页与问答页也出自论文原句，草稿不修订也能交付；
-  修订只是把 "能用" 提升为 "讲好"。任何时刻都要有一个诚实的
-  result.json——900 秒墙钟到时还停在 plan 修订是最大的失分模式。
+- **预算紧张** — 只跑 Step 0 的一条 `run_case.py` 命令就已交付完整
+  产物；剩余预算再修订。draft_plan 的结论页与问答页也出自论文原句，
+  草稿不修订也能交付；修订只是把 "能用" 提升为 "讲好"。任何时刻都要
+  有一个诚实的 result.json——900 秒墙钟到时还停在 plan 修订是最大
+  的失分模式。
 
 ## What this skill does NOT do
 
