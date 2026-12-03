@@ -194,6 +194,51 @@ def _spans_of(fitz_block):
             yield line, span
 
 
+# fragments that are almost always soft-hyphenation syllables/prefixes
+# rather than complete words before a compound-word line break
+SOFT_HYPH_PREFIXES = {
+    "re", "pre", "non", "de", "sub", "inter", "trans", "over", "under",
+    "post", "anti", "co", "un", "dis", "mis", "ex", "pro", "im", "in",
+    "super", "multi", "semi", "micro", "hyper", "pseudo", "counter", "be",
+}
+
+
+def _word_freq(texts):
+    """Lowercased word-frequency over the whole document, used as a
+    self-referential dictionary for dehyphenation."""
+    freq = {}
+    for t in texts:
+        for w in re.findall(r"[A-Za-z][A-Za-z\-]*", t or ""):
+            wl = w.lower().strip("-")
+            if len(wl) >= 2:
+                freq[wl] = freq.get(wl, 0) + 1
+    return freq
+
+
+def _dehyph_text(text, freq):
+    """Repair PDF line-break hyphenation.
+
+    "aug-\\nmented" -> "augmented" when the merged word occurs elsewhere
+    in the document and the hyphenated form does not (self-referential
+    dictionary — no external lexicon needed); fragments that are known
+    syllable prefixes ("re-\\nsolved" -> "resolved") merge even without
+    corpus support; everything else keeps its hyphen:
+    "publicly-\\navailable" -> "publicly-available" (a compound broken at
+    its own hyphen, not a soft hyphen).
+    """
+    def _rep(m):
+        frag, cont = m.group(1), m.group(2)
+        merged = (frag + cont).lower()
+        hyphenated = (frag + "-" + cont).lower()
+        if freq.get(merged, 0) > freq.get(hyphenated, 0) \
+                and freq.get(merged, 0) >= 1:
+            return frag + cont
+        if len(frag) <= 2 or frag.lower() in SOFT_HYPH_PREFIXES:
+            return frag + cont
+        return frag + "-" + cont
+    return re.sub(r"([A-Za-z]{2,})-\n([a-z]+)", _rep, text)
+
+
 def _median(values):
     vals = sorted(values)
     if not vals:
@@ -367,6 +412,13 @@ def extract_with_fitz(pdf_path, outdir):
     import fitz
     doc = fitz.open(pdf_path)
     pages_blocks = collect_blocks(doc)
+    # dehyphenate with a document-wide self-referential dictionary:
+    # "aug-\nmented" -> "augmented" iff the merged form occurs elsewhere
+    freq = _word_freq(b.text for blocks in pages_blocks for b in blocks)
+    for blocks in pages_blocks:
+        for b in blocks:
+            if b.text:
+                b.text = _dehyph_text(b.text, freq)
     base_size = body_font_size(pages_blocks)
 
     # footnote candidates: small font, low on the page, not already footer
@@ -454,10 +506,11 @@ def extract_with_pdftotext(pdf_path, outdir):
                           capture_output=True, timeout=300)
     text = proc.stdout.decode("utf-8", "replace")
     pages = text.split("\f")
+    freq = _word_freq(pages)
     records = []
     md = []
     for i, ptext in enumerate(pages):
-        ptext = ptext.strip("\n")
+        ptext = _dehyph_text(ptext.strip("\n"), freq)
         if not ptext.strip():
             continue
         bid = "p%d-b000" % (i + 1)
