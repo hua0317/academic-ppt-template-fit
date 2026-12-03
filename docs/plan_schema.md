@@ -14,6 +14,15 @@
 也走此模式；无论文时自动启用。多篇论文用重复 `--parsed DIR` 传入，
 第一篇决定封面标题，其余论文的 block_id 加 `sN:` 前缀、证据带
 `source` 文件名；图件 id 由编排器按论文加 `pN_` 前缀避免冲突。
+
+**语言框架**：task.md 固定中文汇报（language_hint=zh）时，draft 把
+常见英文章节名映射为双语标题（Introduction → 引言（Introduction），
+Methods → 方法（…），覆盖约 20 个学术标准章节名），封面/提纲/结论/
+问答页本为中英双语，讲稿备注本就为中文——未修订草稿也带着中文
+框架。但 verify 的 language_matches_task 门禁（CJK 占比阈值）仍要求
+Phase B 把标题/claim/要点真正翻译成任务语言；action_titles 门禁要求
+内容页标题是结论句而非主题标签。两道门禁的设计意图正是"机械草稿
+必然 FAIL、认真改写才能 PASS"。
 草稿不修订即可直接构建；agent 就地修订提升表达，最终交付不允许残留
 TODO（仅当论文确实没有结论段时草稿才会标出 TODO，此时必须从正文
 补齐）。
