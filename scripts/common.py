@@ -19,8 +19,10 @@ def eprint(*args):
 
 
 def read_json(path, default=None):
+    # utf-8-sig: tolerate a BOM in case.json / task-generated JSON
+    # without changing behaviour for plain UTF-8 files
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             return json.load(fh)
     except Exception:
         return default
@@ -44,7 +46,7 @@ def write_text(path, text):
 
 def read_text(path, default=""):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             return fh.read()
     except Exception:
         return default
