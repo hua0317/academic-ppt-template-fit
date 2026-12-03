@@ -3,13 +3,16 @@
 `slide_plan.json` 是 agent 与构建器之间的唯一接口：agent 负责内容与证据，
 构建器负责确定性的版式与模板继承。本文件是双方都必须遵守的契约。
 
-实践中不必手写：`scripts/draft_plan.py` 会从 structure.json 与
-blocks.jsonl 生成草稿——要点、结论页与问答页均为逐字原句 +
-page/block_id/quote 证据（结论/讨论/局限类章节自动馈入，问答取带
-limitation 标记的原句并与结论页去重），槽位按固定页数分配，未挂载
-的图自动成图页。草稿不修订即可直接构建；agent 就地修订提升表达，
-最终交付不允许残留 TODO（仅当论文确实没有结论段时草稿才会标出
-TODO，此时必须从正文补齐）。
+实践中不必手写：`scripts/run_case.py` 一条命令即调用
+`scripts/draft_plan.py` 从 structure.json 与 blocks.jsonl 生成草稿
+——要点、结论页与问答页均为逐字原句 + page/block_id/quote 证据
+（结论/讨论/局限类章节自动馈入，问答取带 limitation 标记的原句并与
+结论页去重），槽位按固定页数分配，未挂载的图自动成图页，图不够时
+内嵌图自动拆成独立图页补满固定页数。无论文的编辑/适配任务自动走
+`--from-deck`：以起始 deck 的逐页文字为内容源，证据指向旧 deck 页码。
+草稿不修订即可直接构建；agent 就地修订提升表达，最终交付不允许残留
+TODO（仅当论文确实没有结论段时草稿才会标出 TODO，此时必须从正文
+补齐）。
 
 ## 顶层字段
 
