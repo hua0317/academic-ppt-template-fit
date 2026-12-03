@@ -7,26 +7,33 @@
 ## 目录结构
 
 ```
-SKILL.md                  # Agent 加载的技能说明（触发条件、五步工作流、异常处理）
+SKILL.md                  # Agent 加载的技能说明（触发条件、单命令工作流、异常处理）
 README.md                 # 本文件：依赖、方法、限制、自查、维护
 docs/
   plan_schema.md          # slide_plan.json 架构 + 确定性版式策略（字号阶梯等）
 scripts/
+  run_case.py             # 一键编排：probe→parse→inspect→figures→draft→build→
+                          #   export→verify→自动修复→result；stage_status.json 逐阶段
+                          #   记录退出码/耗时/输出尾部；任何阶段失败都如实降级，不抛出
   probe_case.py           # 输入盘点：论文/模板/起始deck、约束提示、工具与字体探测
-  inspect_template.py     # 模板体检：母版/版式/占位符/主题色/主题字体/页面尺寸
+  inspect_template.py     # 模板体检：母版/版式/占位符/主题色/主题字体/页面尺寸；
+                          #   对起始 deck 另导出全文+备注（deck_map_deck_text.md）
   parse_pdf.py            # 论文解析流水线（复用已验证的 sci-pdf-evidence-parse）
   pdf_probe.py 等          #   └─ probe/extract/structure/tables/formulas/ocr 各阶段
+  pdf_extract.py          #   └─ 含行尾断词的语料自参照修复（aug-mented→augmented）
   extract_figures.py      # 图件提取：题注定位 + 矢量/位图区域裁切（PyMuPDF）
-  draft_plan.py           # 机械起草 slide_plan：要点=逐字原句+block 证据，消灭"凭记忆写内容"
+  draft_plan.py           # 机械起草 slide_plan：要点/结论/问答=逐字原句+block 证据；
+                          #   无论文时 --from-deck 以旧 deck 为内容源（编辑/适配场景）
   fit_util.py             # 文本适配估算：字号阶梯、换行/行高模型（双引擎共用）
   build_deck.py           # 组装 draw list：版式解析、几何计算、溢出处理、调度引擎
   pptx_std.py             # 无 python-pptx 时的 stdlib 兜底写入引擎
   export_render.py        # soffice 导出 PDF、pdftoppm 逐页 PNG、字体替换清单
-  verify_deck.py          # 13 项只读校验（继承链/主题保真/溢出/画布越界/图号/数字溯源…）
+  verify_deck.py          # 14 项只读校验（继承链/主题保真/溢出/画布越界/页数对照/
+                          #   图号/数字溯源…）
   build_result.py         # 装配 /app/output/result.json 并复制全部证据件
 examples/
-  make_fixture.py         # 生成合成模板+合成论文夹具（示意，非正式案例）
-  selfcheck.py            # 端到端自测：双引擎 47 项断言（产物写临时目录）
+  make_fixture.py         # 生成合成模板+合成论文+旧 deck 夹具（示意，非正式案例）
+  selfcheck.py            # 端到端自测：双引擎 58 项断言（产物写临时目录）
   minimal_example.md      # 最小调用示例（示意输出，非正式案例结果）
 ```
 
@@ -51,32 +58,25 @@ pdf-text-tool / pdf-render-tool / font-discovery）覆盖上述后端；本地�
 
 ## 调用方式（评测运行时契约）
 
+首选单命令编排（一次模型调用即可交付完整产物）：
+
 ```bash
 SK=/skills/weekly-skill
-python $SK/scripts/probe_case.py --input /input --work /app/work
-python $SK/scripts/parse_pdf.py /input/<paper>.pdf --outdir /app/work/parsed --ocr auto
-python $SK/scripts/inspect_template.py /input/<template>.pptx --out /app/work/template_map.json
-python $SK/scripts/extract_figures.py /input/<paper>.pdf --parsed /app/work/parsed \
-    --outdir /app/work/figures
-# 机械起草：要点/结论页/问答页均为逐字原句 + page/block 证据，页数对齐
-# task.md 的固定值；草稿不修订即可直接构建
-python $SK/scripts/draft_plan.py --parsed /app/work/parsed \
-    --figures /app/work/figures/figure_map.json --map /app/work/template_map.json \
-    --out /app/work/slide_plan.json --profile /app/work/case_profile.json
-# …先构建落盘（bank 完整交付），剩余预算再就地修订 plan 并重建 …
-python $SK/scripts/build_deck.py --template /input/<template>.pptx \
-    --map /app/work/template_map.json --plan /app/work/slide_plan.json \
-    --figures /app/work/figures/figure_map.json \
-    --out /app/output/deck.pptx --work /app/work
-python $SK/scripts/export_render.py --deck /app/output/deck.pptx \
-    --map /app/work/template_map.json --outdir /app/work/render
-python $SK/scripts/verify_deck.py --deck /app/output/deck.pptx \
-    --template /input/<template>.pptx --plan /app/work/slide_plan.json \
-    --build /app/work/build_log.json --parsed /app/work/parsed \
-    --render /app/work/render/render_report.json --out /app/work/verify_report.json
-python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
-    --outdir /app/output --deck /app/output/deck.pptx \
-    --render /app/work/render/render_report.json
+python $SK/scripts/run_case.py --input /input --work /app/work \
+    --output /app/output [--max-slides N]
+```
+
+`run_case.py` 按序调度全部阶段（probe→parse→inspect→figures→draft→
+build→export→verify→一次机械自动修复→result），逐阶段把退出码、耗时
+与输出尾部写入 `/app/work/stage_status.json`（效率与稳定性证据），
+任何阶段失败都如实降级并在 result.json 中标注，**不会中途崩溃**。
+内容源规则：有论文走 paper-first（要点=论文原句+证据）；只有起始
+deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
+
+修订 `/app/work/slide_plan.json` 后按 SKILL.md Step 1 的四条命令重建
+（build_deck → export_render → verify_deck → build_result）；各阶段
+也可脱离编排器单独调用，参数见 `scripts/*.py --help` 与
+`docs/plan_schema.md`。
 ```
 
 ## 关键方法
@@ -104,10 +104,18 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
    blocks.jsonl 的逐字正文生成 slide_plan 草稿——每条要点是带
    page/block_id/quote 的原句；结论/讨论/局限类章节自动馈入结论页与
    问答页（问答取带 limitation/however 等标记的原句且与结论页去重），
-   页数按 task.md 固定值分配槽位，未挂载的图自动补图页。该机制把
-   "内容来自真实论文"变成结构性保证；草稿未编辑即可直接构建，
-   Agent 的模型请求集中在"先落盘、后修订"。
-7. **诚实性机制**：每个阶段状态落盘；result.json 强制 case_id 与
+   页数按 task.md 固定值分配槽位，图件不足时内嵌图自动拆成独立图页
+   补满页数；参考文献条目被误判为章节标题时自动过滤。无论文的
+   编辑/适配场景走 --from-deck：旧 deck 逐页迁移、证据指向旧页码。
+   该机制把"内容来自真实材料"变成结构性保证；草稿未编辑即可直接
+   构建，Agent 的模型请求集中在"先落盘、后修订"。
+7. **一键编排（run_case.py）**：上述全部阶段以一条命令串行调度，
+   逐阶段记录退出码/耗时/输出尾部（stage_status.json），失败阶段
+   如实降级并继续后续阶段；verify 后对可机械修复的问题（悬空图号
+   引用、缺失备注）自动修补 plan 并重建一次。编排器把 harness 运行
+   的模型请求从 ~12 次压到 ~2 次（运行+修订），直接针对 64 请求/
+   900 秒预算下"流程跑不完"的失分模式。
+8. **诚实性机制**：每个阶段状态落盘；result.json 强制 case_id 与
    output_contract 字段齐全（无生产者的字段置 null 并记入
    uncertainties）；verify 把页面上每个多位数/小数/年份与源文本比对，
    对不上的列入复核清单；材料缺失、无法判断、运行失败分别说明。
@@ -126,13 +134,14 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 47 项断言覆盖双引擎；所有产物写入
-   系统临时目录（首行打印路径），不会在技能包内留下任何二进制文件
-   （平台预检拒收 .pdf/.pptx 等类型，历史上曾有提交因 selfcheck
-   残留被整包拒收）。
-   （python-pptx / stdlib）的继承链、主题保真、图件嵌入与宽高比、
-   备注覆盖、溢出移备注、字号阶梯下限、数字溯源、result.json 契约。
-2. 打开 `verify_report.md`：确认 13 项检查无 FAIL；有 FAIL 先修 plan
+   `python examples/selfcheck.py` —— 58 项断言覆盖双引擎与 run_case
+   编排器；所有产物写入系统临时目录（首行打印路径），不会在技能包
+   内留下任何二进制文件（平台预检拒收 .pdf/.pptx 等类型，历史上曾
+   有提交因 selfcheck 残留被整包拒收）。断言覆盖：继承链、主题保真、
+   图件嵌入与宽高比、备注覆盖、溢出移备注、字号阶梯下限、数字溯源、
+   页数对照任务要求、result.json 契约、run_case paper-first/deck-first
+   两种模式的端到端产出与证据来源。
+2. 打开 `verify_report.md`：确认 14 项检查无 FAIL；有 FAIL 先修 plan
    再重建。
 3. 抽 1 页含图页：对照 `render/png/slide-N.png` 与论文原图，确认图号、
    题注、坐标轴文字可读。
@@ -143,17 +152,22 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
 ## 验证记录（开发期自测，非平台成绩）
 
 - `examples/selfcheck.py`（合成夹具：python-pptx 默认模板 11 版式 +
-  4 页合成论文 + 3 页起始 deck）：双引擎 47/47 通过。断言覆盖
-  draft_plan 机械起草（要点逐字引用可在源文中找到、结论/问答页零
-  TODO、未编辑草稿可直接构建、无溢出、图形不出画布、数字可溯源）与
-  起始 deck 全文/备注导出。
+  4 页合成论文 + 3 页起始 deck）：58/58 通过。断言覆盖 draft_plan
+  机械起草（要点逐字引用可在源文中找到、结论/问答页零 TODO、未编辑
+  草稿可直接构建、无溢出、图形不出画布、数字可溯源）、起始 deck 全文
+  导出，以及 run_case 编排器两种模式的端到端：paper-first 8 页精确
+  对齐任务页数、各阶段全部 exit 0、result.json 诚实状态；deck-first
+  旧稿内容迁移且证据指向旧 deck 页码。
 - 真实论文抽查（15 页双栏 ACL 论文 S2ORC）：4/4 题注图件正确裁切，
   矢量散点图坐标轴与图例完整保留；行尾断词经语料自参照词典修复
   （"aug-mented"→"augmented"，"publicly-available" 等真复合词保留），
   断词残留 0；draft_plan 按固定 8 页精确产出、结论/问答页全部出自
-  论文原句（30/30 条要点带证据），双引擎构建后除导出项外全部校验
-  通过（唯一未过项为本机无 LibreOffice 导致导出未执行，评测环境具备
-  office-renderer 时会执行）。
+  论文原句（28/28 条要点带证据、参考文献条目不误入页标题），双引擎
+  构建后除导出项外全部校验通过（唯一未过项为本机无 LibreOffice 导致
+  导出未执行，评测环境具备 office-renderer 时会执行）。
+- run_case 编排器实测（合成夹具）：paper-first 全 10 阶段 exit 0、
+  总耗时 ~21 s（解析+图件占大头，余下阶段合计 <5 s）；deck-first 全
+  8 阶段 exit 0、~12 s。远低于 900 s 预算，为 Agent 修订留出全部余量。
 
 ## 反馈迭代记录
 
@@ -176,11 +190,24 @@ python $SK/scripts/build_result.py --case /input/case.json --work /app/work \
   词典法，复合词保留）与问答页与结论页句子重复问题。附加分核查：
   三笔 total_score 均严格等于 harbor_reward×100，无任何 +5 痕迹，
   GITHUB_URL.txt 格式与仓库匿名可访问性均符合题目要求。
+- **v1.2 后复盘 → v1.3**：三次成绩呈 x/3 结构（3 案例各评取均值），
+  瓶颈仍在 harness 运行完成度与场景覆盖。新增 `run_case.py` 一键编排
+  （模型请求 ~12→~2，stage_status.json 记录逐阶段耗时作效率证据）；
+  draft_plan 新增 --from-deck 旧稿迁移模式（题目明确含"需要编辑/适配
+  的起始 deck"场景，此前是能力盲区）；verify 新增"页数 vs task.md
+  固定页数"对照检查；讲稿备注机械化提质（页型化讲法+本页必讲数字）；
+  参考文献条目误判为章节标题的过滤；内嵌图不足页数时自动拆图补页；
+  run_case 内置一轮机械自动修复（悬空图号引用、缺失备注）。
 
 ## 维护
 
-版本 1.2（2026-12）。更新记录：
+版本 1.3（2026-12）。更新记录：
 
+- 2026-12-03：v1.3。新增 `run_case.py` 一键编排器（含自动修复回路与
+  阶段耗时记录）；draft_plan 新增 --from-deck 模式、参考文献条目过滤、
+  拆图补页、页型化机械讲稿；verify_deck 新增 slide_count_matches_task
+  （14 项检查）；SKILL.md 主入口改为单命令；selfcheck 由 47 项增至
+  58 项（含编排器两种模式端到端断言）。
 - 2026-12-03：v1.2。SKILL.md 工作流反转为"起草→构建→落盘→修订"
   （先 bank 完整交付）；draft_plan 的结论/问答页机械化（零 TODO、
   与结论页去重）；pdf_extract 新增行尾断词语料自参照修复；selfcheck
