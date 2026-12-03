@@ -218,6 +218,17 @@ def main():
         n_ok = sum(1 for s in ss["stages"] if s.get("exit_code") == 0)
         check("run_case stages all ok", n_ok == len(ss["stages"]),
               "%d/%d" % (n_ok, len(ss["stages"])))
+        # ghost deck: the argument spine must ship as an output artifact
+        gd = os.path.join(rc_out, "ghost_deck.md")
+        gd_ok = os.path.isfile(gd) and "**" in open(
+            gd, encoding="utf-8").read()
+        check("run_case ghost_deck.md", gd_ok)
+        # figures carry semantic alt text in the delivered deck
+        vrep = os.path.join(rc_work, "verify_report.json")
+        if os.path.isfile(vrep):
+            cc = json.load(open(vrep, encoding="utf-8"))["checks"]
+            check("run_case figure alt text",
+                  cc.get("figure_alt_text", {}).get("pass"))
 
     # --- run_case deck-first (edit/adapt: no paper, only template+deck)
     deckonly = os.path.join(WORK, "deckonly_input")
