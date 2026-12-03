@@ -326,6 +326,40 @@ def main(argv):
 
     total_s = round(sum(s.get("seconds") or 0
                         for s in status["stages"]), 2)
+    # the agent reads THIS stdout: turn every remaining verify failure
+    # into a concrete next action, so Phase B never starts from a blank
+    # read of the report
+    next_actions = []
+    if failing and os.path.isfile(plan_path):
+        checks = (verify or {}).get("checks", {})
+        if "language_matches_task" in failing:
+            hint = (checks["language_matches_task"]["detail"].get("hint")
+                    or "the task language")
+            next_actions.append(
+                "TRANSLATE slide_plan.json titles/claims/bullets into %s "
+                "(keep evidence.quote verbatim), then run the four "
+                "rebuild commands in SKILL.md Phase C" % hint)
+        if "action_titles" in failing:
+            pages = checks["action_titles"]["detail"] \
+                .get("label_titled_pages", [])
+            next_actions.append(
+                "REWRITE label titles on slides %s into one-sentence "
+                "conclusion titles carrying the page's key number"
+                % [p.get("slide") for p in pages])
+        if "figure_references" in failing:
+            next_actions.append(
+                "FIX dangling figure references listed in "
+                "verify_report.json (insert the figure or drop the "
+                "reference)")
+        if "numeric_fact_spotcheck" in failing:
+            next_actions.append(
+                "RE-CHECK the listed numbers against fulltext.md; "
+                "correct or remove any not found verbatim")
+        if "render_consistency" in failing:
+            next_actions.append(
+                "render check open (often no LibreOffice locally): if "
+                "soffice exists, re-run export_render.py; otherwise it "
+                "is an honest recorded uncertainty, no action")
     summary = {"mode": "deck-first" if use_deck else "paper-first",
                "stages_ok": sum(1 for s in status["stages"]
                                 if s.get("exit_code") == 0),
@@ -333,6 +367,7 @@ def main(argv):
                "stage_seconds": total_s,
                "auto_fixes": auto_fixed,
                "verify_failing": failing,
+               "next_actions": next_actions,
                "result_json": os.path.join(output, "result.json")
                if ok_res else None,
                "status_log": status_path}
