@@ -68,6 +68,42 @@ def load_blocks(parsed_dir):
     return blocks
 
 
+def load_parsed_multi(parsed_dirs):
+    """Load one or more parsed papers into a single namespace.
+
+    The primary paper keeps its ids/behaviour byte-identical to the
+    single-paper path. Additional papers get `sN:`-prefixed block ids
+    (headings re-pointed accordingly) and a `source` label so every
+    bullet's evidence says WHICH paper it came from.
+    """
+    if isinstance(parsed_dirs, str):
+        parsed_dirs = [parsed_dirs]
+    blocks, st = {}, {}
+    for pi, pdir in enumerate(d for d in parsed_dirs if d):
+        b = load_blocks(pdir)
+        s = read_json(os.path.join(pdir, "structure.json")) or {}
+        if pi == 0:
+            blocks, st = b, s
+            continue
+        probe = read_json(os.path.join(pdir, "probe.json")) or {}
+        src = os.path.basename(probe.get("pdf") or probe.get("input")
+                               or "") or "paper-%d" % (pi + 1)
+        prefix = "s%d:" % (pi + 1)
+        for old_id, blk in b.items():
+            blk["block_id"] = prefix + old_id
+            blk["source"] = src
+            blocks[prefix + old_id] = blk
+        hs = []
+        for h in s.get("headings") or []:
+            h = dict(h)
+            h["block_id"] = prefix + h.get("block_id", "")
+            h["source"] = src
+            hs.append(h)
+        st.setdefault("headings", []).extend(hs)
+        st.setdefault("multi_source", []).append(src)
+    return blocks, st
+
+
 def sentences(text):
     text = re.sub(r"\s+", " ", text).strip()
     if not text:
@@ -91,6 +127,8 @@ def bullets_from_block(b, cap=MAX_BULLETS):
             continue
         ev = {"page": b.get("page"), "block_id": b.get("block_id"),
               "quote": s[:60]}
+        if b.get("source"):
+            ev["source"] = b["source"]
         out.append({"text": s[:MAX_BULLET_CHARS] +
                     ("…" if len(s) > MAX_BULLET_CHARS else ""),
                     "level": 1, "evidence": [ev],
@@ -124,6 +162,7 @@ def section_body_blocks(blocks, headings):
                 continue
             cur = {"title": title, "level": h.get("level", 1),
                    "page": h.get("page"), "block_id": h["block_id"],
+                   "source": h.get("source"),
                    "blocks": []}
             sections.append(cur)
             continue
@@ -152,8 +191,7 @@ def pick_layout(tmap, want):
 
 
 def draft(parsed_dir, fig_map, tmap, profile, max_slides):
-    blocks = load_blocks(parsed_dir)
-    st = read_json(os.path.join(parsed_dir, "structure.json")) or {}
+    blocks, st = load_parsed_multi(parsed_dir)
     hints = ((profile or {}).get("constraints_hints") or {})
     n_target = max_slides or hints.get("slide_count_hint", {}).get("value")
 
@@ -227,8 +265,10 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
                             "30 秒内进入提纲页。")})
 
     outline_b = [{"text": s["title"], "level": 1,
-                  "evidence": [{"page": s["page"],
-                                "block_id": s["block_id"]}]}
+                  "evidence": [dict({"page": s["page"],
+                                     "block_id": s["block_id"]},
+                                    **({"source": s["source"]}
+                                       if s.get("source") else {}))]}
                  for s in sections[:8]]
     add({"layout": pick_layout(tmap, "content"), "page_type": "outline",
          "title": "汇报提纲 Outline", "bullets": outline_b,
@@ -266,7 +306,9 @@ def draft(parsed_dir, fig_map, tmap, profile, max_slides):
         spec["notes"] = notes_for(
             spec["page_type"] if spec["page_type"] == "figure"
             else "content", spec["title"], b,
-            "要点出自论文第 %s 页。" % s["page"])
+            "要点出自%s第 %s 页。" % (
+                (s["source"] + " ") if s.get("source") else "论文",
+                s["page"]))
         add(spec)
 
     # page-count shortfall vs the fixed target: detach attached figures
@@ -499,13 +541,14 @@ def draft_from_deck(deck_text_path, tmap, profile, max_slides):
 
 
 def main(argv):
-    parsed = figs = map_path = prof_path = out = from_deck = None
+    parsed_dirs = []
+    figs = map_path = prof_path = out = from_deck = None
     max_slides = None
     i = 1
     while i < len(argv):
         a = argv[i]
         if a == "--parsed" and i + 1 < len(argv):
-            parsed = argv[i + 1]; i += 1
+            parsed_dirs.append(argv[i + 1]); i += 1
         elif a == "--figures" and i + 1 < len(argv):
             figs = argv[i + 1]; i += 1
         elif a == "--map" and i + 1 < len(argv):
@@ -519,16 +562,16 @@ def main(argv):
         elif a == "--from-deck" and i + 1 < len(argv):
             from_deck = argv[i + 1]; i += 1
         i += 1
-    if not ((parsed or from_deck) and map_path and out):
-        eprint("usage: draft_plan.py (--parsed DIR | --from-deck MD) "
-               "--map TMAP --out FILE [--figures FMAP] [--profile PJSON] "
-               "[--max-slides N]")
+    if not ((parsed_dirs or from_deck) and map_path and out):
+        eprint("usage: draft_plan.py (--parsed DIR [--parsed DIR2 ...] | "
+               "--from-deck MD) --map TMAP --out FILE [--figures FMAP] "
+               "[--profile PJSON] [--max-slides N]")
         return 2
     if from_deck:
         plan = draft_from_deck(from_deck, read_json(map_path),
                                read_json(prof_path), max_slides)
     else:
-        plan = draft(parsed, read_json(figs, default={"figures": []}),
+        plan = draft(parsed_dirs, read_json(figs, default={"figures": []}),
                      read_json(map_path), read_json(prof_path), max_slides)
     write_json(out, plan)
     n_todo = sum(1 for s in plan["slides"]
