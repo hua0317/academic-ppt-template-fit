@@ -138,14 +138,18 @@ def _sp_xml(sid, name, ph, paras, xfrm=None):
         % (sid, _esc(name), ph_xml, xfrm_xml, p_xml))
 
 
-def _pic_xml(sid, name, rid, xfrm, ph=None):
+def _pic_xml(sid, name, rid, xfrm, ph=None, alt=None):
     ph_xml = ""
     if ph:
         idx = (' idx="%s"' % ph["idx"]) if ph.get("idx") not in (None, "") \
             else ""
         ph_xml = '<p:ph type="pic"%s/>' % idx
+    # semantic alt text (cNvPr@descr): a content figure must carry its
+    # caption/label so a screen reader — and a reviewer opening the
+    # shape's Alt Text pane — learns what it shows, not "Picture 3"
+    alt_xml = ' descr="%s"' % _esc(str(alt)[:900]) if alt else ""
     return (
-        '<p:pic><p:nvPicPr><p:cNvPr id="%d" name="%s"/>'
+        '<p:pic><p:nvPicPr><p:cNvPr id="%d" name="%s"%s/>'
         '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>'
         "<p:nvPr>%s</p:nvPr></p:nvPicPr>"
         '<p:blipFill><a:blip r:embed="%s"/>'
@@ -153,7 +157,8 @@ def _pic_xml(sid, name, rid, xfrm, ph=None):
         '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/>'
         "</a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>"
         "</p:pic>"
-        % (sid, _esc(name), ph_xml, rid, xfrm[0], xfrm[1], xfrm[2], xfrm[3]))
+        % (sid, _esc(name), alt_xml, ph_xml, rid, xfrm[0], xfrm[1],
+           xfrm[2], xfrm[3]))
 
 
 def _pagenum_xml(sid, xfrm):
@@ -353,7 +358,7 @@ class StdDeck:
         """shapes: list of dicts
           {kind: "ph", ph:{type,idx}, paras:[...]}        placeholder text
           {kind: "box", rect:(x,y,cx,cy), paras:[...]}    free text box
-          {kind: "pic", rect:(...), image:path, ph:{idx}?}
+          {kind: "pic", rect:(...), image:path, ph:{idx}?, alt:str?}
           {kind: "pagenum", rect:(...)}
         media_files: dict path -> raw bytes cache (optional)
         Returns the new slide part name.
@@ -397,7 +402,8 @@ class StdDeck:
                 rels.append((rid, REL_IMAGE,
                              "../media/" + os.path.basename(media_part)))
                 body.append(_pic_xml(sid, "Picture %d" % sid, rid,
-                                     sh["rect"], ph=sh.get("ph")))
+                                     sh["rect"], ph=sh.get("ph"),
+                                     alt=sh.get("alt")))
                 sid += 1
             elif kind == "pagenum":
                 body.append(_pagenum_xml(sid, sh["rect"]))
