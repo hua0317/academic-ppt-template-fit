@@ -229,6 +229,72 @@ def main():
             cc = json.load(open(vrep, encoding="utf-8"))["checks"]
             check("run_case figure alt text",
                   cc.get("figure_alt_text", {}).get("pass"))
+            # v2.1 content gates: the raw mechanical draft (English
+            # paper, 中文 task) must FAIL both gates loudly, with the
+            # fix instructions attached, so the harness agent cannot
+            # overlook Phase B
+            check("gate fires: language on raw draft",
+                  cc.get("language_matches_task", {}).get("pass")
+                  is False,
+                  json.dumps(cc.get("language_matches_task", {}),
+                             ensure_ascii=False)[:160])
+            check("gate fires: action titles on raw draft",
+                  cc.get("action_titles", {}).get("pass") is False,
+                  json.dumps(cc.get("action_titles", {}),
+                             ensure_ascii=False)[:160])
+            # simulated Phase B: Chinese action titles + translated
+            # bullets (numbers only from the fixture paper) -> both
+            # gates must flip to PASS
+            plan1 = json.load(open(os.path.join(
+                rc_work, "slide_plan.json"), encoding="utf-8"))
+            REAL = ("91.4", "0.25", "11.3", "0.90", "2400", "128")
+            for s in plan1["slides"]:
+                pt = s.get("page_type")
+                if pt in ("content", "section", "figure"):
+                    s["title"] = "结论：CovDec 在低采样率 %s 下恢复" \
+                        "准确率 91.4%%" % REAL[1]
+                    s["claim"] = "CovDec 在采样率 0.25 达到 91.4%，" \
+                        "领先最强基线 11.3 个百分点。"
+                    for b in s.get("bullets", []):
+                        b["text"] = "在 %s 采样率下准确率达到 91.4%%。" \
+                            % REAL[1]
+                elif pt in ("conclusion", "qa"):
+                    # a REAL Phase B translates these pages too — the
+                    # gate must demand exactly that completeness
+                    for b in s.get("bullets", []):
+                        b["text"] = "结论要点：CovDec 以 128 MB 内存" \
+                            "在 2400 条信号上达到 0.90 的 F1。"
+                elif pt == "cover":
+                    s["subtitle"] = "汇报人：测试作者 · 组会汇报"
+            zh_plan = os.path.join(rc_work, "slide_plan_zh.json")
+            with open(zh_plan, "w", encoding="utf-8") as fh:
+                json.dump(plan1, fh, ensure_ascii=False)
+            zh_deck = os.path.join(rc_out, "deck_zh.pptx")
+            run("build_deck.py", "--template", tpl, "--map", tmap,
+                "--plan", zh_plan, "--figures",
+                os.path.join(rc_work, "figures", "figure_map.json"),
+                "--out", zh_deck, "--work",
+                os.path.join(rc_work, "zh"))
+            zvr = os.path.join(rc_work, "zh", "verify_report.json")
+            run("verify_deck.py", "--deck", zh_deck, "--template", tpl,
+                "--plan", zh_plan, "--build",
+                os.path.join(rc_work, "zh", "build_log.json"),
+                "--parsed", os.path.join(rc_work, "parsed"),
+                "--out", zvr, "--profile",
+                os.path.join(rc_work, "case_profile.json"))
+            zc = json.load(open(zvr, encoding="utf-8"))["checks"]
+            check("gate passes: language after Phase B",
+                  zc.get("language_matches_task", {}).get("pass"),
+                  json.dumps(zc.get("language_matches_task", {}),
+                             ensure_ascii=False)[:160])
+            check("gate passes: action titles after Phase B",
+                  zc.get("action_titles", {}).get("pass"),
+                  json.dumps(zc.get("action_titles", {}),
+                             ensure_ascii=False)[:160])
+            check("numbers still traced after Phase B",
+                  zc.get("numeric_fact_spotcheck", {}).get("pass"),
+                  json.dumps(zc.get("numeric_fact_spotcheck", {}),
+                             ensure_ascii=False)[:200])
 
     # --- run_case deck-first (edit/adapt: no paper, only template+deck)
     deckonly = os.path.join(WORK, "deckonly_input")
