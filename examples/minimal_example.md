@@ -60,8 +60,8 @@ python $SK/scripts/build_result.py --case fixture/case.json --work work \
  "uncertainties": []}
 ```
 
-完整自测（45 项断言，含溢出移备注、图件 hash 核对、数字溯源、机械起草
-plan 的逐字引用与可构建性）：
+完整自测（47 项断言，含溢出移备注、图件 hash 核对、数字溯源、机械起草
+plan 的逐字引用与零 TODO 可构建性）：
 
 ```bash
 python examples/selfcheck.py
