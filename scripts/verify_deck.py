@@ -30,12 +30,18 @@ Checks (each produces a pass/fail plus machine-readable detail):
  11. figure alt text          inserted pictures carry semantic descr
                               (accessibility; the reviewer can learn what
                               a figure shows without opening the paper);
- 12. report freshness         build/render reports are at least as new as
+ 12. task-language match      when task.md fixes the presentation
+                              language, delivered slide text must match
+                              (CJK ratio gates an untranslated draft);
+ 13. action titles            content pages whose titles are topic
+                              labels instead of conclusion sentences —
+                              the 页级主张 gate;
+ 14. report freshness         build/render reports are at least as new as
                               the deck, so a PASS cannot be inherited
                               from a stale run;
- 13. batch consistency        title geometry and body size ladder
+ 15. batch consistency        title geometry and body size ladder
                               distribution across the whole deck;
- 14. slide count vs task      the task's fixed slide count (probe_case
+ 16. slide count vs task      the task's fixed slide count (probe_case
                               hint) vs both the plan and the deck.
 
 Stdlib only. Exit code 0 even when issues are found — the report, not
@@ -68,6 +74,35 @@ EMU_PT = 12700
 FIGREF_RE = re.compile(r"(?:图|fig(?:ure)?\.?)\s*([0-9]+[a-zA-Z]?)", re.I)
 NUM_RE = re.compile(r"(?<![\w.])(\d+\.\d+%?|\d{2,}%|19\d{2}|20\d{2}|"
                     r"\d{3,})(?![\w.])")
+CJK_RE = re.compile(r"[一-鿿]")
+# topic-label titles carry no page-level claim; an action title states a
+# conclusion (usually with the page's key number). Both language families
+# of stock section names are recognised.
+LABEL_TITLE_RE = re.compile(
+    r"^(abstract|introduction|background|related\s+work|methods?|"
+    r"methodology|approach|experiments?|experimental\s+setup|results?|"
+    r"evaluation|discussion|conclusions?|limitations?|future\s+work|"
+    r"references|applications?|datasets?|implementation|analysis|"
+    r"摘要|引言|背景|相关工作|方法|实验|结果|评估|讨论|结论|局限|"
+    r"未来工作|参考文献|应用|数据集|实现|分析)(（[^）]*）|\s*\(.*\))?$",
+    re.I)
+
+
+def _is_label_title(title):
+    """A title that names a topic instead of stating a conclusion."""
+    t = (title or "").strip()
+    if not t:
+        return True
+    if re.search(r"\d", t):
+        return False  # carries a number: almost always a real claim
+    if LABEL_TITLE_RE.match(t):
+        return True
+    cjk = len(CJK_RE.findall(t))
+    if cjk == 0 and len(t.split()) <= 4:
+        return True  # short ASCII label, e.g. "The S2ORC dataset"
+    if 0 < cjk <= 8 and len(t.split()) <= 2:
+        return True  # short CJK label, e.g. "研究问题与动机"
+    return False
 
 
 def _rels(zf, part):
@@ -310,6 +345,7 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
     aspect_bad, unmatched_numbers = [], {}
     offcanvas = []
     alt_missing, alt_weak = [], []
+    visible_text = []  # every slide's rendered text, for the language gate
     for idx, sp in enumerate(slide_parts, 1):
         root = ET.fromstring(zf.read(sp))
         page = {"slide": idx, "part": sp}
@@ -391,6 +427,7 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
                                                          "ctrTitle"):
                     title_geoms.setdefault(str(box), []).append(idx)
         joined = "\n".join(texts)
+        visible_text.append(joined)
         for m in FIGREF_RE.finditer(joined):
             all_refs.add(m.group(1).lstrip("0") or m.group(1))
         if src_text:
@@ -437,6 +474,56 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
         "alt_not_matching_source": alt_weak[:10],
         "note": "alt_weak is advisory: the alt string should contain "
                 "words from the source caption"})
+
+    # 7b. task-language match: if the task fixes a presentation language,
+    # the DELIVERED slides must actually be in it. An untranslated draft
+    # (English paper sentences on a 中文 task) fails this gate loudly so
+    # the agent cannot overlook Phase B.
+    lang_hint = (((profile or {}).get("constraints_hints") or {})
+                 .get("language_hint"))
+    all_vis = "\n".join(visible_text)
+    cjk_n = len(CJK_RE.findall(all_vis))
+    cjk_ratio = round(cjk_n / max(1, len(all_vis)), 3)
+    if lang_hint == "zh":
+        ok("language_matches_task", cjk_ratio >= 0.25,
+           {"hint": "zh", "cjk_ratio": cjk_ratio, "threshold": 0.25,
+            "fix": "translate slide titles/claims/bullets into Chinese "
+                   "in slide_plan.json (evidence.quote stays verbatim), "
+                   "then rebuild+verify"})
+    elif lang_hint == "en":
+        ok("language_matches_task", cjk_ratio <= 0.20,
+           {"hint": "en", "cjk_ratio": cjk_ratio, "threshold": 0.20,
+            "fix": "deck text should be English; translate Chinese "
+                   "content and rebuild"})
+    else:
+        ok("language_matches_task", True,
+           {"hint": None, "cjk_ratio": cjk_ratio,
+            "note": "no language hint in task.md"})
+
+    # 7c. action titles: page-level claims are one of the six graded
+    # elements; a deck whose content pages are topic labels has no
+    # visible 页级主张. Fails when HALF or more content pages carry
+    # label titles (i.e. an unrefined mechanical draft).
+    label_pages = []
+    if plan:
+        for s in plan.get("slides", []):
+            if s.get("page_type") in ("content", "section", "figure") \
+                    and _is_label_title(s.get("title")):
+                label_pages.append({"slide": s.get("n"),
+                                    "title": (s.get("title")
+                                              or "")[:60]})
+        content_n = sum(1 for s in plan.get("slides", [])
+                        if s.get("page_type") in ("content", "section",
+                                                  "figure"))
+        ok("action_titles",
+           not content_n or len(label_pages) * 2 < content_n,
+           {"label_titled_pages": label_pages,
+            "content_pages": content_n,
+            "fix": "rewrite each listed title as a one-sentence "
+                   "conclusion carrying the page's key number "
+                   "(action title), then rebuild"})
+    else:
+        ok("action_titles", True, {"note": "no plan supplied"})
     planned_fig_ids = {re.sub(r"\D", "", f.get("fig_id") or "")
                        for _n, f in planned_figs}
     dangling = sorted(r for r in all_refs if r not in planned_fig_ids)
