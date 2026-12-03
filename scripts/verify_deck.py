@@ -27,9 +27,15 @@ Checks (each produces a pass/fail plus machine-readable detail):
  10. render consistency       when render_report.json is given: PDF page
                               count == slide count, blank/ink anomalies
                               and font substitutions carried over;
- 11. batch consistency        title geometry and body size ladder
+ 11. figure alt text          inserted pictures carry semantic descr
+                              (accessibility; the reviewer can learn what
+                              a figure shows without opening the paper);
+ 12. report freshness         build/render reports are at least as new as
+                              the deck, so a PASS cannot be inherited
+                              from a stale run;
+ 13. batch consistency        title geometry and body size ladder
                               distribution across the whole deck;
- 12. slide count vs task      the task's fixed slide count (probe_case
+ 14. slide count vs task      the task's fixed slide count (probe_case
                               hint) vs both the plan and the deck.
 
 Stdlib only. Exit code 0 even when issues are found — the report, not
@@ -303,6 +309,7 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
     all_refs, overflow_pages, no_notes = set(), [], []
     aspect_bad, unmatched_numbers = [], {}
     offcanvas = []
+    alt_missing, alt_weak = [], []
     for idx, sp in enumerate(slide_parts, 1):
         root = ET.fromstring(zf.read(sp))
         page = {"slide": idx, "part": sp}
@@ -350,6 +357,18 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
             if tag == "pic" and box:
                 blip = el.find(".//{%s}blip" % A)
                 if blip is not None:
+                    cnp = el.find("{%s}nvPicPr/{%s}cNvPr" % (P, P))
+                    descr = ((cnp.get("descr") or "").strip()
+                             if cnp is not None else "")
+                    if not descr:
+                        alt_missing.append({"slide": idx,
+                                            "shape": (cnp.get("name")
+                                                      if cnp is not None
+                                                      else "pic")})
+                    elif src_text and len(descr) > 24 and \
+                            descr.split(":")[-1].strip()[:40] not in src_text:
+                        alt_weak.append({"slide": idx,
+                                         "alt": descr[:60]})
                     rid = blip.get(
                         "{http://schemas.openxmlformats.org/officeDocument"
                         "/2006/relationships}embed")
@@ -411,6 +430,13 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
         "note": "heuristic: every multi-digit/decimal/year token on "
                 "slides should appear verbatim in the parsed source; "
                 "listed tokens need manual re-checking"})
+    # figure images must carry semantic alt text (accessibility + the
+    # reviewer can see what a picture shows without opening the PDF)
+    ok("figure_alt_text", not alt_missing,
+       {"pictures_without_alt": alt_missing,
+        "alt_not_matching_source": alt_weak[:10],
+        "note": "alt_weak is advisory: the alt string should contain "
+                "words from the source caption"})
     planned_fig_ids = {re.sub(r"\D", "", f.get("fig_id") or "")
                        for _n, f in planned_figs}
     dangling = sorted(r for r in all_refs if r not in planned_fig_ids)
@@ -440,7 +466,27 @@ def verify(deck, template, plan, build_log, parsed_dir, render_report,
         ok("render_consistency", False,
            {"error": "no render report supplied; export check pending"})
 
-    # 10. batch consistency
+    # 11. report freshness: a PASS recorded against an older deck is not
+    # evidence for the deck being delivered now (stale-report guard)
+    try:
+        deck_m = os.path.getmtime(deck)
+        stale = []
+        if build_log:
+            bp = build_log.get("_path")
+            if bp and os.path.isfile(bp) and os.path.getmtime(bp) < deck_m - 2:
+                stale.append("build_log older than deck")
+        if render_report:
+            rp = render_report.get("_path")
+            if rp and os.path.isfile(rp) and os.path.getmtime(rp) < deck_m - 2:
+                stale.append("render_report older than deck")
+        ok("report_freshness", not stale,
+           {"stale": stale or ["all reports at least as new as the deck"],
+            "note": "rebuild/re-export after any deck edit before "
+                    "trusting a previous PASS"})
+    except OSError as exc:
+        ok("report_freshness", True, {"note": "mtime unavailable: %s" % exc})
+
+    # 12. batch consistency
     ok("batch_consistency", len(title_geoms) <= 2,
        {"distinct_title_geometries": len(title_geoms),
         "explicit_size_distribution_pt":
@@ -500,6 +546,10 @@ def main(argv):
     build = read_json(build_p) if build_p else None
     render = read_json(render_p) if render_p else None
     profile = read_json(prof_p) if prof_p else None
+    if isinstance(build, dict) and build_p:
+        build["_path"] = build_p
+    if isinstance(render, dict) and render_p:
+        render["_path"] = render_p
     rep = verify(deck, template or deck, plan, build, parsed, render,
                  profile=profile)
     out = out or "verify_report.json"
