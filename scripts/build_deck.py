@@ -389,8 +389,17 @@ def build_draw_list(plan, tmap, fmap, log):
                 if abs(new_cap_h - cap_h) <= int(0.02 * EMU_IN):
                     break
                 cap_h = new_cap_h
+            # alt text = the source caption verbatim; only synthesise a
+            # prefix when the caption itself carries none (avoid
+            # "Figure fig2: Figure 2: ..." double prefixes)
+            raw_cap = re.sub(r"\s+", " ", (fig_spec.get("caption")
+                                           or (fig_entry or {}).get("caption")
+                                           or "")).strip()
+            alt_txt = raw_cap or ("Figure %s from the source paper"
+                                  % (fig_spec.get("fig_id") or "?"))
             shapes.append({"kind": "pic", "image": fig_spec["_image"],
                            "rect": fitted,
+                           "alt": alt_txt[:900],
                            "ph": {"idx": pic_ph["idx"]} if pic_ph else None})
             cy = fitted[1] + fitted[3] + gap
             # never let the caption run past the canvas bottom
@@ -431,6 +440,7 @@ def build_draw_list(plan, tmap, fmap, log):
                 "\n".join("· " + t for t in rep["moved_to_notes"])
         slides_out.append({"n": spec.get("n"),
                            "page_type": spec.get("page_type"),
+                           "title": spec.get("title"),
                            "layout_index": lidx,
                            "layout_part": layout["part"],
                            "layout_name": layout.get("name"),
@@ -534,9 +544,12 @@ def render_with_pptx(tpl_path, plan, draw_list, out_path, log):
                     if para.get("bold"):
                         run.font.bold = True
             elif sh["kind"] == "pic":
-                slide.shapes.add_picture(
+                pic = slide.shapes.add_picture(
                     sh["image"], Emu(sh["rect"][0]), Emu(sh["rect"][1]),
                     Emu(sh["rect"][2]), Emu(sh["rect"][3]))
+                if sh.get("alt"):
+                    # semantic alt text on the actual pic element
+                    pic._element.nvPicPr.cNvPr.set("descr", sh["alt"])
             elif sh["kind"] == "pagenum":
                 tb = slide.shapes.add_textbox(
                     Emu(sh["rect"][0]), Emu(sh["rect"][1]),
@@ -633,7 +646,12 @@ def main(argv):
 
     draw_list = build_draw_list(plan, tmap, fmap, log)
 
-    use = engine
+    use = {"pptx_std": "std", "stdlib": "std", "python-pptx": "pptx",
+           "pptx": "pptx", "std": "std", "auto": "auto"}.get(
+               engine.lower() if engine else "", None)
+    if use is None:
+        eprint("unknown --engine %r (use auto|pptx|std)" % engine)
+        return 2
     if use == "auto":
         try:
             import pptx  # noqa: F401
@@ -652,6 +670,7 @@ def main(argv):
         render_with_std(tpl, plan, draw_list, out_path, log)
     log["engine"] = use
     log["slides"] = [{"n": d["n"], "page_type": d["page_type"],
+                      "title": d.get("title"),
                       "layout": d["layout_name"],
                       "layout_part": d["layout_part"],
                       "claim": d.get("claim"),
