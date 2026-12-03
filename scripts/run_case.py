@@ -146,15 +146,51 @@ def main(argv):
     start_deck = (profile.get("starting_deck") or {}).get("path")
     hints = profile.get("constraints_hints") or {}
 
-    # --- 2. parse paper (if any)
-    parsed = os.path.join(work, "parsed")
+    # --- 2. parse EVERY supplied paper (multi-paper cases must not
+    # silently drop sources); the first paper drives the cover/title
+    parsed_dirs = []
     if papers:
-        run_stage(status, "parse_pdf",
-                  [script("parse_pdf.py"), papers[0]["path"],
-                   "--outdir", parsed, "--ocr", "auto"], timeout=600)
+        for pi, paper in enumerate(papers):
+            pdir = os.path.join(work, "parsed" if pi == 0
+                                else "parsed_%d" % (pi + 1))
+            run_stage(status, "parse_pdf" if pi == 0
+                      else "parse_pdf[%d]" % (pi + 1),
+                      [script("parse_pdf.py"), paper["path"],
+                       "--outdir", pdir, "--ocr", "auto"], timeout=600)
+            parsed_dirs.append(pdir)
+    parsed = parsed_dirs[0] if parsed_dirs else os.path.join(work, "parsed")
+    # numeric verification must see ALL sources, not just paper 1
+    if len(parsed_dirs) > 1:
+        all_dir = os.path.join(work, "parsed_all")
+        os.makedirs(all_dir, exist_ok=True)
+        parts = []
+        for pdir in parsed_dirs:
+            ft = os.path.join(pdir, "fulltext.md")
+            if os.path.isfile(ft):
+                with open(ft, encoding="utf-8") as fh:
+                    parts.append(fh.read())
+        with open(os.path.join(all_dir, "fulltext.md"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("\n\n".join(parts))
 
-    # --- 3. inspect template (+ starting deck)
+    # --- 3. inspect template (+ starting deck). No template is NOT a
+    # reason to ship nothing: fall back to a real default template and
+    # record the limitation, exactly as SKILL.md promises.
     tmap = os.path.join(work, "template_map.json")
+    if not template:
+        try:
+            from pptx import Presentation
+            template = os.path.join(work, "default_template.pptx")
+            Presentation().save(template)
+            status["stages"].append({
+                "stage": "default_template", "exit_code": 0,
+                "note": "no template in /input; python-pptx default "
+                        "template created as a declared fallback"})
+        except Exception as exc:
+            status["stages"].append({
+                "stage": "default_template", "exit_code": 1,
+                "error": "no template and no python-pptx: %s" % exc})
+            template = None
     if template:
         run_stage(status, "inspect_template",
                   [script("inspect_template.py"), template,
@@ -166,27 +202,51 @@ def main(argv):
                   [script("inspect_template.py"), start_deck,
                    "--out", deck_map])
 
-    # --- 4. figures
+    # --- 4. figures (one extraction per paper; fig_ids are namespaced
+    # per paper so two papers never both claim "fig1")
     figdir = os.path.join(work, "figures")
     fmap_path = os.path.join(figdir, "figure_map.json")
-    if papers:
-        run_stage(status, "extract_figures",
-                  [script("extract_figures.py"), papers[0]["path"],
-                   "--parsed", parsed, "--outdir", figdir], timeout=600)
+    fig_maps = []
+    for pi, paper in enumerate(papers):
+        pdir = parsed_dirs[pi] if pi < len(parsed_dirs) else parsed
+        outdir = figdir if pi == 0 else os.path.join(
+            work, "figures_%d" % (pi + 1))
+        run_stage(status, "extract_figures" if pi == 0
+                  else "extract_figures[%d]" % (pi + 1),
+                  [script("extract_figures.py"), paper["path"],
+                   "--parsed", pdir, "--outdir", outdir], timeout=600)
+        fm = read_json(os.path.join(outdir, "figure_map.json"))
+        if fm:
+            if pi > 0:
+                for f in fm.get("figures", []):
+                    f["fig_id"] = "p%d_%s" % (pi + 1, f.get("fig_id"))
+                    f["source"] = paper["rel"]
+            fig_maps.append(fm)
+    if len(fig_maps) > 1:
+        merged = {"pdf": papers[0]["rel"],
+                  "figures": [f for fm in fig_maps
+                              for f in fm.get("figures", [])],
+                  "multi_paper": True}
+        write_json(fmap_path, merged)
 
-    # --- 5. draft plan (paper-first; --from-deck when the task is an
-    # edit/adapt job on the starting deck and no paper is present)
+    # --- 5. draft plan. Content source is decided by the TASK, not by
+    # which files happen to exist: deck-first when the task is an
+    # edit/adapt job on the starting deck (even if a paper is present);
+    # paper-first otherwise. With both, the other source is still parsed
+    # and dumped for evidence/verification.
     plan_path = os.path.join(work, "slide_plan.json")
     dtxt = os.path.splitext(deck_map)[0] + "_deck_text.md" \
         if deck_map else None
-    use_deck = (not papers) and start_deck and dtxt \
-        and os.path.isfile(dtxt)
+    edit_intent = hints.get("mode_hint") == "edit-adapt"
+    use_deck = bool(start_deck and dtxt and os.path.isfile(dtxt)
+                    and (not papers or edit_intent))
     cmd = [script("draft_plan.py"), "--map", tmap, "--out", plan_path,
            "--profile", os.path.join(work, "case_profile.json")]
     if use_deck:
         cmd += ["--from-deck", dtxt]
     else:
-        cmd += ["--parsed", parsed]
+        for pdir in parsed_dirs or [parsed]:
+            cmd += ["--parsed", pdir]
     if os.path.isfile(fmap_path):
         cmd += ["--figures", fmap_path]
     if max_slides:
@@ -218,10 +278,14 @@ def main(argv):
     vrep = os.path.join(work, "verify_report.json")
 
     def do_verify():
+        # in multi-paper runs the fact spot-check reads the concatenated
+        # fulltext of every source, so paper-2 numbers are not "unmatched"
+        vparsed = os.path.join(work, "parsed_all") \
+            if len(parsed_dirs) > 1 else parsed
         cmd = [script("verify_deck.py"), "--deck", deck_out,
                "--template", template or "", "--plan", plan_path,
                "--build", os.path.join(work, "build_log.json"),
-               "--parsed", parsed, "--out", vrep,
+               "--parsed", vparsed, "--out", vrep,
                "--profile", os.path.join(work, "case_profile.json")]
         if os.path.isfile(render_rep):
             cmd += ["--render", render_rep]
