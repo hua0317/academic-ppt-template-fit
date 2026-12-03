@@ -215,6 +215,19 @@ def main():
         check("draft bullets carry evidence", d_bul and all(
             b.get("evidence") for b in d_bul
             if "TODO" not in b.get("text", "")))
+        # the fixture has "4. Limitations" + "5. Conclusion" sections, so
+        # the mechanical draft must resolve conclusion + Q&A without TODOs
+        n_todo = sum(1 for b in d_bul if "TODO" in b.get("text", ""))
+        check("draft resolves conclusion/QA without TODO", n_todo == 0,
+              "todo=%d" % n_todo)
+        concl = [s for s in dp["slides"]
+                 if s.get("page_type") == "conclusion"]
+        check("conclusion page is verbatim-derived",
+              bool(concl) and any("11.3" in b["text"]
+                                  for b in concl[0]["bullets"]),
+              json.dumps([b["text"][:60] for b in
+                          (concl[0]["bullets"] if concl else [])],
+                         ensure_ascii=False))
         src = read(os.path.join(parsed, "fulltext.md"))
         quotes = [e["quote"] for b in d_bul for e in b.get("evidence", [])
                   if e.get("quote")]
