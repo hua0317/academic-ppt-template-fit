@@ -134,7 +134,7 @@ deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
 ## 自查方法
 
 1. 一键自测（合成夹具，非平台成绩）：
-   `python examples/selfcheck.py` —— 58 项断言覆盖双引擎与 run_case
+   `python examples/selfcheck.py` —— 60 项断言覆盖双引擎与 run_case
    编排器；所有产物写入系统临时目录（首行打印路径），不会在技能包
    内留下任何二进制文件（平台预检拒收 .pdf/.pptx 等类型，历史上曾
    有提交因 selfcheck 残留被整包拒收）。断言覆盖：继承链、主题保真、
@@ -152,7 +152,7 @@ deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
 ## 验证记录（开发期自测，非平台成绩）
 
 - `examples/selfcheck.py`（合成夹具：python-pptx 默认模板 11 版式 +
-  4 页合成论文 + 3 页起始 deck）：58/58 通过。断言覆盖 draft_plan
+  4 页合成论文 + 3 页起始 deck）：60/60 通过。断言覆盖 draft_plan
   机械起草（要点逐字引用可在源文中找到、结论/问答页零 TODO、未编辑
   草稿可直接构建、无溢出、图形不出画布、数字可溯源）、起始 deck 全文
   导出，以及 run_case 编排器两种模式的端到端：paper-first 8 页精确
@@ -198,11 +198,22 @@ deck 走 deck-first（旧稿逐页迁移，证据指向旧 deck 页码）。
   固定页数"对照检查；讲稿备注机械化提质（页型化讲法+本页必讲数字）；
   参考文献条目误判为章节标题的过滤；内嵌图不足页数时自动拆图补页；
   run_case 内置一轮机械自动修复（悬空图号引用、缺失备注）。
+- **v1.3 后借鉴公开最佳实践 → v1.4**：本题无公开的参赛者高分提交
+  可学（提交内容不公开），遂对照高星公开同类 Skill
+  （academic-pptx-skill，740★）的核心实践自查，发现盲区：plan 的
+  claim 字段只入日志、从未渲染到页面——题面"页级主张"要求在交付物
+  上不可见。v1.4 把 claim 以加粗首段渲染进正文占位符（参与同一套
+  溢出估算，无重叠风险；claim 与首要点同句时自动去重），SKILL.md
+  修订指引补入"行动标题 + ghost-deck test"方法；selfcheck 由 58 项
+  增至 60 项（新增"claim 渲染且仅出现一次"双引擎断言）。
 
 ## 维护
 
-版本 1.3（2026-12）。更新记录：
+版本 1.4（2026-12）。更新记录：
 
+- 2026-12-03：v1.4。claim 渲染为正文加粗首段（页级主张可见）+
+  首要点去重；SKILL.md 补行动标题/ghost-deck test 指引；
+  common.py 改 utf-8-sig 容错 BOM；selfcheck 增至 60 项。
 - 2026-12-03：v1.3。新增 `run_case.py` 一键编排器（含自动修复回路与
   阶段耗时记录）；draft_plan 新增 --from-deck 模式、参考文献条目过滤、
   拆图补页、页型化机械讲稿；verify_deck 新增 slide_count_matches_task
