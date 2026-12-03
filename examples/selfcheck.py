@@ -261,6 +261,120 @@ def main():
               any("old_deck.pptx" in s for s in ev_srcs),
               str(ev_srcs[:2]))
 
+    # --- S1: a RICH output_contract must be fully populated, with the
+    # right types (sources/uncertainty/change_records are lists, not
+    # nulls or file-path strings) and render paths pointing at /output
+    cdir = os.path.join(WORK, "contract_input")
+    os.makedirs(cdir, exist_ok=True)
+    for f in ("template.pptx", "paper.pdf", "task.md"):
+        shutil.copy2(os.path.join(FIX, f), os.path.join(cdir, f))
+    fields = ["deck_pptx", "render_pdf", "evidence_map", "speaker_notes",
+              "status", "sources", "uncertainty", "change_records",
+              "verification", "slide_count", "ghost_deck"]
+    with open(os.path.join(cdir, "case.json"), "w", encoding="utf-8") as fh:
+        json.dump({"case_id": "contract-full",
+                   "output_contract": {k: "required" for k in fields}}, fh)
+    p = run("run_case.py", "--input", cdir,
+            "--work", os.path.join(WORK, "rc_work_contract"),
+            "--output", os.path.join(WORK, "rc_output_contract"))
+    crp = os.path.join(WORK, "rc_output_contract", "result.json")
+    if os.path.isfile(crp):
+        cr = json.load(open(crp, encoding="utf-8"))
+        missing = [k for k in fields
+                   if k not in cr or cr[k] is None]
+        # render_pdf is legitimately null on machines without soffice
+        check("contract fields populated",
+              not [m for m in missing if m != "render_pdf"],
+              "missing=%s" % missing)
+        check("contract sources is list", isinstance(cr.get("sources"),
+                                                     list))
+        check("contract uncertainty is list",
+              isinstance(cr.get("uncertainty"), list))
+        check("contract change_records is list",
+              isinstance(cr.get("change_records"), list),
+              type(cr.get("change_records")).__name__)
+        rpdf = (cr.get("render") or {}).get("pdf")
+        check("render pdf points into output dir",
+              rpdf is None or os.path.dirname(
+                  os.path.abspath(rpdf)).startswith(os.path.abspath(
+                      os.path.join(WORK, "rc_output_contract"))),
+              str(rpdf))
+
+    # --- S2: no template in the input -> declared default-template
+    # fallback still produces an editable deck (never a silent skip)
+    ndir = os.path.join(WORK, "notemplate_input")
+    os.makedirs(ndir, exist_ok=True)
+    for f in ("paper.pdf", "task.md", "case.json"):
+        shutil.copy2(os.path.join(FIX, f), os.path.join(ndir, f))
+    run("run_case.py", "--input", ndir,
+        "--work", os.path.join(WORK, "rc_work_notpl"),
+        "--output", os.path.join(WORK, "rc_output_notpl"))
+    check("no-template fallback deck built",
+          os.path.isfile(os.path.join(WORK, "rc_output_notpl",
+                                      "deck.pptx")))
+
+    # --- S3: paper AND starting deck, task says ADAPT the old deck ->
+    # deck-first wins; the old content must survive
+    edir = os.path.join(WORK, "editadapt_input")
+    os.makedirs(edir, exist_ok=True)
+    for f in ("template.pptx", "paper.pdf", "case.json"):
+        shutil.copy2(os.path.join(FIX, f), os.path.join(edir, f))
+    shutil.copy2(deck_in, os.path.join(edir, "old_deck.pptx"))
+    with open(os.path.join(edir, "task.md"), "w", encoding="utf-8") as fh:
+        fh.write("在 template.pptx 模板下改编现有 old_deck.pptx，保留旧稿"
+                 "核心内容并适配为 8 页中文组会汇报，时长 10 分钟。\n")
+    run("run_case.py", "--input", edir,
+        "--work", os.path.join(WORK, "rc_work_edit"),
+        "--output", os.path.join(WORK, "rc_output_edit"))
+    ep = os.path.join(WORK, "rc_work_edit", "slide_plan.json")
+    if os.path.isfile(ep):
+        etxt = open(ep, encoding="utf-8").read()
+        check("edit/adapt keeps old deck content",
+              "STARTING-DECK-MARKER-9x7" in etxt)
+        check("edit/adapt evidence cites old deck",
+              "old_deck.pptx" in etxt)
+
+    # --- S4: two papers -> both parsed, both listed as sources, figure
+    # ids namespaced, and the fact-check corpus spans both papers
+    mdir = os.path.join(WORK, "multipaper_input")
+    os.makedirs(mdir, exist_ok=True)
+    for f in ("template.pptx", "case.json", "task.md"):
+        shutil.copy2(os.path.join(FIX, f), os.path.join(mdir, f))
+    shutil.copy2(paper, os.path.join(mdir, "paper_a.pdf"))
+    shutil.copy2(paper, os.path.join(mdir, "paper_b.pdf"))
+    run("run_case.py", "--input", mdir,
+        "--work", os.path.join(WORK, "rc_work_multi"),
+        "--output", os.path.join(WORK, "rc_output_multi"))
+    mss = os.path.join(WORK, "rc_work_multi", "stage_status.json")
+    if os.path.isfile(mss):
+        stages = json.load(open(mss, encoding="utf-8"))["stages"]
+        names = [s.get("stage") for s in stages]
+        check("multi-paper second parse ran", "parse_pdf[2]" in names)
+        check("multi-paper second figures ran",
+              "extract_figures[2]" in names)
+    mfm = os.path.join(WORK, "rc_work_multi", "figures", "figure_map.json")
+    if os.path.isfile(mfm):
+        mf = json.load(open(mfm, encoding="utf-8"))
+        check("multi-paper figure ids namespaced",
+              any(str(f.get("fig_id", "")).startswith("p2_")
+                  for f in mf.get("figures", [])))
+    mres = os.path.join(WORK, "rc_output_multi", "result.json")
+    if os.path.isfile(mres):
+        mr = json.load(open(mres, encoding="utf-8"))
+        check("multi-paper sources complete", len(mr.get("sources", [])) >= 3)
+    check("multi-paper combined fact corpus",
+          os.path.isfile(os.path.join(WORK, "rc_work_multi",
+                                      "parsed_all", "fulltext.md")))
+
+    # --- S5: an invalid --engine must FAIL LOUDLY, not report success
+    # without writing a deck
+    bad = run("build_deck.py", "--template", tpl, "--map", tmap,
+              "--plan", os.path.join(rc_work, "slide_plan.json"),
+              "--out", os.path.join(WORK, "should_not_exist.pptx"),
+              "--work", WORK, "--engine", "definitely-not-an-engine")
+    check("invalid engine name rejected", bad.returncode == 2,
+          "rc=%s" % bad.returncode)
+
     p = run("extract_figures.py", paper, "--parsed", parsed,
             "--outdir", figdir)
     fmap = json.load(open(os.path.join(figdir, "figure_map.json"),
