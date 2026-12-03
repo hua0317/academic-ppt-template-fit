@@ -108,6 +108,15 @@ def _parse_constraints(task_md):
         hints["language_hint"] = "zh"
     if re.search(r"英文|English", task_md):
         hints["language_hint"] = "en"
+    # edit/adapt intent: when a starting deck is present AND the task asks
+    # to adapt/revise it, the old deck is the content source even if a
+    # paper is also supplied (paper-first would silently discard it)
+    if re.search(r"改编|编辑|修改|修订|适配|更新|沿用|保留.{0,12}(原稿|旧稿|"
+                 r"内容|页面)|基于.{0,12}(旧|现有|已有|起始)|"
+                 r"\b(adapt|edit|revise|update|reuse|re-?use|retain|keep)\b"
+                 r"[^\n]{0,60}\b(deck|slides?|presentation|pptx)\b",
+                 task_md, re.I):
+        hints["mode_hint"] = "edit-adapt"
     return hints
 
 
