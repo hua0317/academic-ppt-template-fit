@@ -105,8 +105,14 @@ budget improving `/app/work/slide_plan.json` in place (see
 
 - Resolve every `TODO` from the real paper text。留有 TODO 的 plan
   可以构建，但不允许作为最终交付。
-- 把每页 `claim` 改写成一句可讲的结论句；要点按本页真实重点取舍、
-  合并（数字必须保持原样）。
+- **行动标题（action title）**：把每页 `title` 从主题标签（如
+  "Results"）改写成一句完整结论句（如 "CovDec 在 0.25 采样率下
+  准确率提升 11.3 个百分点"）；`claim` 会以加粗首段渲染在正文区，
+  与标题呼应而不是重复。Ghost-deck test：只按顺序读各页标题，应能
+  讲完整个论证，讲不通就先修标题。
+- 要点按本页真实重点取舍、合并（数字必须保持原样）；正文每页
+  不超过 5 条，装不下时宁删内容也不缩字号（阶梯下限 12 pt 已由
+  构建器强制）。
 - 页数、语言、听众、时长以 task.md / case.json 为准；若要求中文汇报，
   翻译句子但保持每个数字与图表编号与原文一致，`evidence.quote`
   保留原文语言。
